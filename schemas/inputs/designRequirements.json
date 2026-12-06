@@ -37,7 +37,7 @@
                     "minimum": 0
                 },
                 "role": {
-                    "description": "Capacitor role in the converter. Used together with 'topology' to pick the correct stress and lifetime model.",
+                    "description": "Capacitor role in the converter. Used together with 'topology' to pick the correct stress and lifetime model. 'flyingCapacitor' = a capacitor whose two terminals both move with the switching state, carrying no DC bus or output (switched-capacitor, hybrid and flying-capacitor multilevel converters); its stress is the per-phase charge transfer and its voltage is set by charge balance.",
                     "type": "string",
                     "enum": [
                         "dcLink",
@@ -47,7 +47,8 @@
                         "snubber",
                         "resonant",
                         "bootstrap",
-                        "holdUp"
+                        "holdUp",
+                        "flyingCapacitor"
                     ]
                 },
                 "application": {

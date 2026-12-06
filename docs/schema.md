@@ -42,7 +42,7 @@ Capacitor-specific fields:
 | `maximumEsr` | number ≥ 0 | No | Ohm | Maximum allowed equivalent series resistance |
 | `minimumRippleCurrent` | number ≥ 0 | No | A RMS | Minimum required rated ripple current |
 | `minimumLifetime` | number ≥ 0 | No | hours | Minimum required lifetime under the declared operating points |
-| `role` | string (enum) | No | — | `dcLink`, `decoupling`, `outputFilter`, `inputFilter`, `snubber`, `resonant`, `bootstrap`, `holdUp` |
+| `role` | string (enum) | No | — | `dcLink`, `decoupling`, `outputFilter`, `inputFilter`, `snubber`, `resonant`, `bootstrap`, `holdUp`, `flyingCapacitor` (a capacitor whose two terminals both move with the switching state, carrying no DC bus or output: switched-capacitor, hybrid and flying-capacitor multilevel converters; its stress is the per-phase charge transfer and its voltage is set by charge balance) |
 | `application` | string (enum) | No | — | PEAS `capacitorApplication`: `power`, `signal`, `safetyEmcSuppression`, `motorRunStart` |
 | `subApplication` | string (enum) | No | — | PEAS `capacitorSubApplication` (e.g. `dcLink`, `lineFilter`, `holdUp`, `decoupling`, `X1`…`Y4`, `motorRun`, `motorStart`) |
 | `allowedTechnologies` | array of [technology](#technology-enum-values) | No | — | Subset of acceptable technologies. `$ref`s the **same** enum as the part-side `technology` field (`capacitor.json#/$defs/technology`), so requirement and part vocabularies cannot drift. Absent = all allowed. Min 1 item, unique. |

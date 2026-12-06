@@ -193,3 +193,16 @@ def test_output_block_rejects_unknown_key(registry):
     doc = {"esrLosses": {"origin": "simulation", "methodUsed": "x", "typoField": 1}}
     errs = [e for e in v.iter_errors(doc)]
     assert errs, "typo'd key inside an output block must be rejected"
+
+
+# --- designRequirements.role: flyingCapacitor (Alf 2026-12-06 approval, S8) -------
+
+def test_role_flying_capacitor_accepted(cas_validator, mlcc_doc):
+    mlcc_doc["inputs"]["designRequirements"]["role"] = "flyingCapacitor"
+    assert_valid(cas_validator, mlcc_doc)
+
+
+@pytest.mark.parametrize("bad", ["flying", "FlyingCapacitor", "flying-capacitor"])
+def test_role_unknown_value_still_rejected(cas_validator, mlcc_doc, bad):
+    mlcc_doc["inputs"]["designRequirements"]["role"] = bad
+    assert_invalid(cas_validator, mlcc_doc)
