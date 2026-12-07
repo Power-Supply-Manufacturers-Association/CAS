@@ -10,9 +10,10 @@ using json = nlohmann::json;
 PYBIND11_MODULE(PyCAS, m) {
     m.doc() = "CAS (capacitor) -> CIAS leaf converter";
     m.def("cas_to_cias",
-          [](const json& peas, const json& fidelity, const std::string& name) {
-              return CAS::cas_to_cias(peas, PEAS::fidelity_from_json(fidelity), name);
+          [](const json& peas, const json& fidelity, const json& request, const std::string& name) {
+              return CAS::cas_to_cias(peas, PEAS::fidelity_from_json(fidelity), CAS::request_from_json(request), name);
           },
-          py::arg("peas"), py::arg("fidelity"), py::arg("name") = "capacitor",
-          "Convert a CAS capacitor PEAS document to a CIAS leaf.");
+          py::arg("peas"), py::arg("fidelity"), py::arg("request"), py::arg("name") = "capacitor",
+          "Convert a CAS capacitor PEAS document to a CIAS leaf. request (required, no default): "
+          "{\"switchingFrequency\": Hz}.");
 }

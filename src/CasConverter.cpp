@@ -5,6 +5,8 @@
 #include <stdexcept>
 #include <cmath>
 #include <optional>
+#include <algorithm>
+#include <vector>
 
 namespace CAS {
 
@@ -12,38 +14,93 @@ using nlohmann::json;
 
 namespace {
 
-// Real series ESR (Ohm), from the datasheet, at DATASHEET fidelity (ABT #3021 WP0 A part 2, proposal §12.2): a
-// capacitor with no ESR field is not a capacitor with zero ESR, so an absent ESR is refused (EsrMissing) and a
-// non-positive one too (InvalidValue); it is never read as "negligible". The scalar electrical.esr is used (valid at
-// its esrFrequency; an ESR(f) model from esrPoints or dissipationFactor is not in v1). modelParams.rs replaces it
-// only when fidelity.allowStoredModelParams. REQUIREMENTS: an ideal C, no ESR (nullopt).
-std::optional<double> resolve_esr(const json& peas, const PEAS::Fidelity& fidelity) {
-    if (!fidelity.is_real()) return std::nullopt;                 // ideal cap = pure C, no parasitics
+// Real series ESR at DATASHEET fidelity (ABT #3021 WP0 A part 2, proposal §12.2; decision (c) of 2026-12-08, §19).
+// A capacitor with no ESR field is not a capacitor with zero ESR: absent -> EsrMissing, <= 0 -> InvalidValue; it is
+// never read as "negligible". Order (CasConverter.hpp): modelParams.rs (allowStoredModelParams only), esrPoints at
+// the switching frequency, DF at f_DF, scalar esr. `c` is the capacitance the leaf uses [F].
+struct ResolvedEsr { double esr; EsrSource source; std::optional<double> frequency; };
+
+constexpr double PI = 3.14159265358979323846;
+const std::string ELECTRICAL = "manufacturerInfo.datasheetInfo.electrical.";
+
+[[noreturn]] void fail(CasErrorReason r, std::vector<std::string> fields, const std::string& msg) {
+    throw CasConversionError(r, std::move(fields), "CAS: " + msg);
+}
+
+double positive(double v, const std::string& field, const std::string& what) {
+    if (!std::isfinite(v) || !(v > 0.0)) fail(CasErrorReason::InvalidValue, {field}, what + " is not a positive number");
+    return v;
+}
+
+bool stated(const json& el, const char* key) { return el.contains(key) && !el.at(key).is_null(); }
+
+// esrPoints (x = f [Hz], y = ESR [Ohm]) at f: linear in log(f) / log(ESR) between the neighbouring points; f must lie
+// in [first, last] (no extrapolation). The curve's frequencies strictly ascending and > 0, its ESR values > 0.
+double esr_from_points(const json& curve, double f) {
+    const std::string field = ELECTRICAL + "esrPoints";
+    if (!curve.is_object() || !curve.contains("xData") || !curve.contains("yData") || !curve.at("xData").is_array()
+        || !curve.at("yData").is_array() || curve.at("xData").size() != curve.at("yData").size()
+        || curve.at("xData").empty())
+        fail(CasErrorReason::InvalidValue, {field}, "electrical.esrPoints needs xData / yData of equal, non-zero length");
+    std::vector<double> x, y;
+    for (size_t k = 0; k < curve.at("xData").size(); ++k) {
+        const json& xv = curve.at("xData").at(k);
+        const json& yv = curve.at("yData").at(k);
+        if (!xv.is_number() || !yv.is_number())
+            fail(CasErrorReason::InvalidValue, {field}, "electrical.esrPoints point " + std::to_string(k) + " is not numeric");
+        x.push_back(positive(xv.get<double>(), field, "an esrPoints frequency"));
+        y.push_back(positive(yv.get<double>(), field, "an esrPoints ESR"));
+        if (k > 0 && !(x[k] > x[k - 1]))
+            fail(CasErrorReason::InvalidValue, {field}, "electrical.esrPoints frequencies are not strictly ascending");
+    }
+    if (f < x.front() || f > x.back())
+        fail(CasErrorReason::EsrFrequencyOutsideCurve, {field},
+             "the switching frequency " + std::to_string(f) + " Hz is outside electrical.esrPoints (" +
+             std::to_string(x.front()) + " .. " + std::to_string(x.back()) + " Hz); the curve is not extrapolated");
+    const size_t u = static_cast<size_t>(std::lower_bound(x.begin(), x.end(), f) - x.begin());
+    if (x[u] == f) return y[u];
+    const double w = (std::log(f) - std::log(x[u - 1])) / (std::log(x[u]) - std::log(x[u - 1]));
+    return std::exp(std::log(y[u - 1]) + w * (std::log(y[u]) - std::log(y[u - 1])));
+}
+
+ResolvedEsr resolve_esr(const json& peas, const PEAS::Fidelity& fidelity, const CasLoweringRequest& rq, double c) {
     auto capacitor = peas.at("capacitor").get<Capacitor>();
     if (!capacitor.get_manufacturer_info())
         throw CasConversionError(CasErrorReason::MissingField, {"manufacturerInfo"},
                                  "CAS real: capacitor.manufacturerInfo missing");
     const auto& datasheet = capacitor.get_manufacturer_info()->get_datasheet_info();
-    double esr = 0.0;
-    std::string field = "manufacturerInfo.datasheetInfo.electrical.esr";
-    std::optional<double> stored;
     if (fidelity.allowStoredModelParams)
-        if (auto mp = datasheet.get_model_params()) stored = mp->get_rs();
-    if (stored) {
-        esr = *stored;                                            // fitted series R
-        field = "manufacturerInfo.datasheetInfo.modelParams.rs";
-    } else {
-        const auto scalar = datasheet.get_electrical().get_esr();
-        if (!scalar)
-            throw CasConversionError(CasErrorReason::EsrMissing, {field},
-                                     "CAS real: the capacitor states no electrical.esr; an unstated ESR is not "
-                                     "zero, so the part cannot be lowered at DATASHEET fidelity");
-        esr = *scalar;
+        if (auto mp = datasheet.get_model_params())
+            if (auto rs = mp->get_rs())
+                return {positive(*rs, "manufacturerInfo.datasheetInfo.modelParams.rs", "modelParams.rs"),
+                        EsrSource::STORED_MODEL_PARAMS, std::nullopt};
+    const json& el = peas.at("capacitor").at("manufacturerInfo").at("datasheetInfo").at("electrical");
+    if (stated(el, "esrPoints")) {
+        const double f = rq.switchingFrequency();
+        return {esr_from_points(el.at("esrPoints"), f), EsrSource::ESR_POINTS, f};
     }
-    if (!std::isfinite(esr) || !(esr > 0.0))
-        throw CasConversionError(CasErrorReason::InvalidValue, {field},
-                                 "CAS real: the capacitor states a non-positive ESR");
-    return esr;
+    if (stated(el, "dissipationFactor")) {
+        if (!el.at("dissipationFactor").is_number())
+            fail(CasErrorReason::InvalidValue, {ELECTRICAL + "dissipationFactor"}, "electrical.dissipationFactor is not a number");
+        const double df = positive(el.at("dissipationFactor").get<double>(), ELECTRICAL + "dissipationFactor",
+                                   "electrical.dissipationFactor");
+        if (!stated(el, "dissipationFactorFrequency") || !el.at("dissipationFactorFrequency").is_number())
+            fail(CasErrorReason::MissingField, {ELECTRICAL + "dissipationFactorFrequency"},
+                 "electrical.dissipationFactor is stated without the frequency it holds at "
+                 "(electrical.dissipationFactorFrequency); ESR = DF / (2 pi f C) needs it");
+        const double fdf = positive(el.at("dissipationFactorFrequency").get<double>(),
+                                    ELECTRICAL + "dissipationFactorFrequency", "electrical.dissipationFactorFrequency");
+        return {df / (2.0 * PI * fdf * c), EsrSource::ESR_FROM_DF, fdf};
+    }
+    if (stated(el, "esr")) {
+        const auto scalar = datasheet.get_electrical().get_esr();
+        std::optional<double> fe;
+        if (stated(el, "esrFrequency") && el.at("esrFrequency").is_number()) fe = el.at("esrFrequency").get<double>();
+        return {positive(*scalar, ELECTRICAL + "esr", "electrical.esr"), EsrSource::SCALAR_ESR, fe};
+    }
+    fail(CasErrorReason::EsrMissing, {ELECTRICAL + "esrPoints", ELECTRICAL + "dissipationFactor", ELECTRICAL + "esr"},
+         "the capacitor states no esrPoints, dissipationFactor or esr; an unstated ESR is not zero, so the part "
+         "cannot be lowered at DATASHEET fidelity");
 }
 
 // The chosen capacitance value (F), per the fidelity origin.
@@ -109,9 +166,37 @@ json pin_port_net(const std::string& net, const std::string& comp,
 
 } // namespace
 
-json cas_to_cias(const json& peas, const PEAS::Fidelity& fidelity, const std::string& name) {
+CasLoweringRequest CasLoweringRequest::at_switching_frequency(double f) {
+    if (!std::isfinite(f) || !(f > 0.0))
+        fail(CasErrorReason::InvalidRequest, {"switchingFrequency"}, "the switching frequency must be finite and > 0 Hz");
+    return CasLoweringRequest(f);
+}
+
+CasLoweringRequest request_from_json(const json& r) {
+    if (!r.is_object()) fail(CasErrorReason::InvalidRequest, {}, "the lowering request is not an object");
+    for (const auto& [k, v] : r.items())
+        if (k != "switchingFrequency") fail(CasErrorReason::InvalidRequest, {k}, "unknown request field '" + k + "'");
+    if (!r.contains("switchingFrequency") || !r.at("switchingFrequency").is_number())
+        fail(CasErrorReason::InvalidRequest, {"switchingFrequency"}, "the request states no switchingFrequency");
+    return CasLoweringRequest::at_switching_frequency(r.at("switchingFrequency").get<double>());
+}
+
+json cas_to_cias(const json& peas, const PEAS::Fidelity& fidelity, const CasLoweringRequest& rq, const std::string& name) {
+    return cas_lower(peas, fidelity, rq, name).leaf;
+}
+
+CasLowering cas_lower(const json& peas, const PEAS::Fidelity& fidelity, const CasLoweringRequest& rq,
+                      const std::string& name) {
     const double c = resolve_capacitance(peas, fidelity);
-    const std::optional<double> esr = resolve_esr(peas, fidelity);
+    CasLowering out;
+    std::optional<double> esr;
+    if (fidelity.is_real()) {
+        const ResolvedEsr r = resolve_esr(peas, fidelity, rq, c);
+        esr = r.esr;
+        out.esr = r.esr;
+        out.esrSource = r.source;
+        out.esrFrequency = r.frequency;
+    }
 
     json ports = json::array({json{{"name", "1"}}, json{{"name", "2"}}});
     json components = json::array({json{{"name", "C"}, {"data", make_capacitor_atom(c)}}});
@@ -137,7 +222,8 @@ json cas_to_cias(const json& peas, const PEAS::Fidelity& fidelity, const std::st
     leaf["ports"] = ports;
     leaf["components"] = components;
     leaf["connections"] = connections;
-    return leaf;
+    out.leaf = std::move(leaf);
+    return out;
 }
 
 } // namespace CAS
