@@ -3,6 +3,7 @@
 #include "Dimension.hpp"  // PEAS::resolve_dimensional_values
 
 #include <stdexcept>
+#include <cmath>
 #include <optional>
 
 namespace CAS {
@@ -11,19 +12,38 @@ using nlohmann::json;
 
 namespace {
 
-// Real series ESR (Ohm), from the datasheet — nullopt if the part has no ESR spec (e.g. a film cap
-// with negligible ESR). Not invented when absent (no-fallback): absent => no ESR atom emitted.
+// Real series ESR (Ohm), from the datasheet, at DATASHEET fidelity (ABT #3021 WP0 A part 2, proposal §12.2): a
+// capacitor with no ESR field is not a capacitor with zero ESR, so an absent ESR is refused (EsrMissing) and a
+// non-positive one too (InvalidValue); it is never read as "negligible". The scalar electrical.esr is used (valid at
+// its esrFrequency; an ESR(f) model from esrPoints or dissipationFactor is not in v1). modelParams.rs replaces it
+// only when fidelity.allowStoredModelParams. REQUIREMENTS: an ideal C, no ESR (nullopt).
 std::optional<double> resolve_esr(const json& peas, const PEAS::Fidelity& fidelity) {
     if (!fidelity.is_real()) return std::nullopt;                 // ideal cap = pure C, no parasitics
     auto capacitor = peas.at("capacitor").get<Capacitor>();
-    if (!capacitor.get_manufacturer_info()) return std::nullopt;
+    if (!capacitor.get_manufacturer_info())
+        throw CasConversionError(CasErrorReason::MissingField, {"manufacturerInfo"},
+                                 "CAS real: capacitor.manufacturerInfo missing");
     const auto& datasheet = capacitor.get_manufacturer_info()->get_datasheet_info();
-    if (fidelity.allowStoredModelParams) {
-        if (auto mp = datasheet.get_model_params()) {
-            if (mp->get_rs()) return *mp->get_rs();               // fitted series R
-        }
+    double esr = 0.0;
+    std::string field = "manufacturerInfo.datasheetInfo.electrical.esr";
+    std::optional<double> stored;
+    if (fidelity.allowStoredModelParams)
+        if (auto mp = datasheet.get_model_params()) stored = mp->get_rs();
+    if (stored) {
+        esr = *stored;                                            // fitted series R
+        field = "manufacturerInfo.datasheetInfo.modelParams.rs";
+    } else {
+        const auto scalar = datasheet.get_electrical().get_esr();
+        if (!scalar)
+            throw CasConversionError(CasErrorReason::EsrMissing, {field},
+                                     "CAS real: the capacitor states no electrical.esr; an unstated ESR is not "
+                                     "zero, so the part cannot be lowered at DATASHEET fidelity");
+        esr = *scalar;
     }
-    return datasheet.get_electrical().get_esr();                  // scalar ESR (optional)
+    if (!std::isfinite(esr) || !(esr > 0.0))
+        throw CasConversionError(CasErrorReason::InvalidValue, {field},
+                                 "CAS real: the capacitor states a non-positive ESR");
+    return esr;
 }
 
 // The chosen capacitance value (F), per the fidelity origin.
@@ -97,7 +117,7 @@ json cas_to_cias(const json& peas, const PEAS::Fidelity& fidelity, const std::st
     json components = json::array({json{{"name", "C"}, {"data", make_capacitor_atom(c)}}});
     json connections = json::array();
 
-    if (esr && *esr > 0.0) {
+    if (esr) {
         // Real capacitor = C in series with its ESR: port1 -> C -> esr_node -> Resr -> port2.
         // (ESL would add a series L atom here too; the CAS schema has no scalar ESL — only
         // modelParams.ls when allowStoredModelParams — so it is deferred.)
@@ -107,7 +127,7 @@ json cas_to_cias(const json& peas, const PEAS::Fidelity& fidelity, const std::st
             json{{"component", "C"}, {"pin", "2"}}, json{{"component", "Resr"}, {"pin", "1"}}})}});
         connections.push_back(pin_port_net("2", "Resr", "2", "2"));
     } else {
-        // Ideal (or ESR-less) capacitor = single C atom across the two ports.
+        // Ideal capacitor (REQUIREMENTS) = single C atom across the two ports.
         connections.push_back(pin_port_net("1", "C", "1", "1"));
         connections.push_back(pin_port_net("2", "C", "2", "2"));
     }
