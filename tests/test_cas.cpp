@@ -217,7 +217,11 @@ TEST_CASE("CAS DATASHEET ESR refusals carry a reason enum", "[cas][wp0a2][typed]
     };
     const json noEsr = with_esr(nullptr);
     CHECK(refusal([&] { CAS::cas_to_cias(noEsr, real, kFsw); }) == CAS::CasErrorReason::EsrMissing);
-    CHECK(fields(noEsr, real) == std::vector<std::string>{"manufacturerInfo.datasheetInfo.electrical.esr"});
+    // wp0a3 (Alf, 2026-12-08): the refusal names every field that would have supplied the ESR, in the order tried.
+    // Was {"...electrical.esr"} before decision (c).
+    CHECK(fields(noEsr, real) == std::vector<std::string>{"manufacturerInfo.datasheetInfo.electrical.esrPoints",
+                                                           "manufacturerInfo.datasheetInfo.electrical.dissipationFactor",
+                                                           "manufacturerInfo.datasheetInfo.electrical.esr"});
     // with stored params allowed, modelParams.rs stands in for the missing scalar
     CHECK(CAS::cas_to_cias(noEsr, Fidelity(Fidelity::Origin::DATASHEET, true), kFsw).at("components").size() == 2);
     const json zero = 0.0, negative = -0.01;
