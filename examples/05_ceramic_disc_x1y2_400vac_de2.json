@@ -1,0 +1,105 @@
+{
+    "inputs": {
+        "designRequirements": {
+            "name": "mains line-to-earth (Y) suppression",
+            "capacitance": {
+                "nominal": 1e-08
+            },
+            "ratedVoltage": 400.0,
+            "role": "inputFilter",
+            "allowedTechnologies": [
+                "ceramic-class-2"
+            ],
+            "market": "industrial"
+        },
+        "operatingPoints": [
+            {
+                "name": "230 VAC mains, 50 Hz, 25C",
+                "conditions": {
+                    "ambientTemperature": 25.0
+                },
+                "excitation": {
+                    "frequency": 50.0,
+                    "voltage": {
+                        "processed": {
+                            "label": "sinusoidal",
+                            "offset": 0.0,
+                            "rms": 230.0,
+                            "peak": 325.3
+                        }
+                    },
+                    "current": {
+                        "processed": {
+                            "label": "sinusoidal",
+                            "offset": 0.0,
+                            "rms": 0.0007226,
+                            "peak": 0.0010219
+                        }
+                    }
+                }
+            }
+        ]
+    },
+    "capacitor": {
+        "manufacturerInfo": {
+            "name": "Murata",
+            "reference": "DE2F3SA103MN3AY02F",
+            "status": "production",
+            "datasheetUrl": "https://www.murata.com/products/productdetail?partno=DE2F3SA103MN3AY02F",
+            "description": "Safety standard certified lead type disc ceramic capacitor, DE2 series Type SA, 10 nF, X1 440 Vac / Y2 400 Vac",
+            "datasheetInfo": {
+                "part": {
+                    "partNumber": "DE2F3SA103MN3AY02F",
+                    "series": "DE2F3SA",
+                    "technology": "ceramic-class-2",
+                    "description": "Safety Standard Certified Lead Type Disc Ceramic Capacitors for Consumer Electronics & Industrial Equipment",
+                    "safetyClass": {
+                        "class": "x1y2",
+                        "ratings": [
+                            {
+                                "class": "x1",
+                                "ratedVoltageAc": 440.0
+                            },
+                            {
+                                "class": "y2",
+                                "ratedVoltageAc": 400.0
+                            }
+                        ]
+                    }
+                },
+                "electrical": {
+                    "capacitance": {
+                        "nominal": 1e-08,
+                        "minimum": 8e-09,
+                        "maximum": 1.2e-08
+                    },
+                    "voltageRatedAcMax": 400.0,
+                    "polarized": false
+                },
+                "mechanical": {
+                    "shape": {
+                        "assembly": "THT",
+                        "shapeType": "Radial Leaded"
+                    }
+                },
+                "provenance": [
+                    {
+                        "source": "manufacturerParametric",
+                        "sourceName": "Murata product information (PIM)",
+                        "sourceUrl": "https://pim.murata.com/en-us/pim/details/?partNum=DE2F3SA103MN3AY02F",
+                        "retrievedDate": "2026-12-06",
+                        "verification": "valuesReadFromSource",
+                        "verificationDate": "2026-12-07",
+                        "verificationMethod": "X1/Y2 rated AC voltage fields (x1RatedVoltageAc 440 Vac, y2RatedVoltageAc 400 Vac) of the public PIM record for this part number",
+                        "fields": [
+                            "part.safetyClass",
+                            "electrical.voltageRatedAcMax",
+                            "mechanical.shape"
+                        ]
+                    }
+                ]
+            }
+        }
+    },
+    "outputs": []
+}

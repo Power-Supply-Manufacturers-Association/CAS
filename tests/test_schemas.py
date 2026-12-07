@@ -206,3 +206,29 @@ def test_role_flying_capacitor_accepted(cas_validator, mlcc_doc):
 def test_role_unknown_value_still_rejected(cas_validator, mlcc_doc, bad):
     mlcc_doc["inputs"]["designRequirements"]["role"] = bad
     assert_invalid(cas_validator, mlcc_doc)
+
+
+# --- safetyClass Y2 band: 150 to 500 V (Alf approved 2026-12-07) -------------------
+# Murata DE2 "Type SA" is Y2 at 400 Vac and KEMET R41B is Y2 at 350 Vac: real Y2 ratings
+# above the former 300 V cap. The example carries the 400 V part; these pin both edges.
+
+@pytest.fixture()
+def y2_doc():
+    return json.loads((REPO / "examples/05_ceramic_disc_x1y2_400vac_de2.json").read_text())
+
+
+def _y2_rating(doc):
+    ratings = doc["capacitor"]["manufacturerInfo"]["datasheetInfo"]["part"]["safetyClass"]["ratings"]
+    return next(r for r in ratings if r["class"] == "y2")
+
+
+@pytest.mark.parametrize("volts", [150.0, 400.0, 500.0])
+def test_y2_rating_inside_band_accepted(cas_validator, y2_doc, volts):
+    _y2_rating(y2_doc)["ratedVoltageAc"] = volts
+    assert_valid(cas_validator, y2_doc)
+
+
+@pytest.mark.parametrize("volts", [149.0, 501.0])
+def test_y2_rating_outside_band_rejected(cas_validator, y2_doc, volts):
+    _y2_rating(y2_doc)["ratedVoltageAc"] = volts
+    assert_invalid(cas_validator, y2_doc)

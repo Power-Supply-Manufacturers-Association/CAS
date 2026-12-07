@@ -514,6 +514,7 @@ CAS/
     01_mlcc_grm32_1uF.json          -- Murata MLCC (ceramic-class-2)
     02_alu_electrolytic_upw.json    -- Nichicon aluminum electrolytic
     03_film_x2_safety_mkp.json      -- WIMA MKP-X2 film safety capacitor (safetyClass + voltageRatedAcMax)
+    05_ceramic_disc_x1y2_400vac_de2.json -- Murata DE2 disc, X1 440 Vac / Y2 400 Vac (per-class safetyClass.ratings)
   docs/
     schema.md                       -- Detailed field-by-field schema reference
 ```

@@ -150,8 +150,9 @@ one entry per class, each with its own `ratedVoltageAc`. Item classes are single
 
 The schema enforces agreement with `class`: a one-entry `ratings` must use that class's own token,
 `x1y2`/`x1y1` must carry exactly those two classes, and `none` may not carry `ratings` at all.
-Y-class voltages are bounded by the standard's bands — Y1 at most 500 V, Y2 150 to 300 V, Y4 below
-150 V. **X-class voltages are deliberately NOT bounded:** the standard defines X sub-classes by peak
+Y-class voltages are bounded by the standard's bands — Y1 at most 500 V, Y2 150 to 500 V, Y4 below
+150 V. (The Y2 ceiling is 500 V, not 300 V: real Y2 approvals reach past 300 V, e.g. Murata DE2
+"Type SA" at 400 Vac and KEMET R41B at 350 Vac; see `examples/05_ceramic_disc_x1y2_400vac_de2.json`.) **X-class voltages are deliberately NOT bounded:** the standard defines X sub-classes by peak
 impulse withstand, not by rated voltage, so any bound would reject real parts.
 
 Omit `ratings` when the datasheet states a class but no per-class voltage. It does not replace

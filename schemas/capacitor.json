@@ -299,7 +299,7 @@
                                                     "properties": {
                                                         "ratedVoltageAc": {
                                                             "minimum": 150,
-                                                            "maximum": 300
+                                                            "maximum": 500
                                                         }
                                                     }
                                                 }
