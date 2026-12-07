@@ -29,21 +29,26 @@ std::optional<double> resolve_esr(const json& peas, const PEAS::Fidelity& fideli
 // The chosen capacitance value (F), per the fidelity origin.
 double resolve_capacitance(const json& peas, const PEAS::Fidelity& fidelity) {
     using Origin = PEAS::Fidelity::Origin;
-    PEAS::reject_mkf_model(fidelity, "CAS");
+    if (fidelity.origin == Origin::MKF_MODEL)   // same message as PEAS::reject_mkf_model, typed
+        throw CasConversionError(CasErrorReason::OriginNotSupported, {},
+                                 "CAS: MKF_MODEL origin is only valid for MAS (magnetic)");
 
     if (fidelity.origin == Origin::REQUIREMENTS) {
         if (!peas.contains("inputs") || !peas.at("inputs").contains("designRequirements"))
-            throw std::runtime_error("CAS ideal: inputs.designRequirements missing");
+            throw CasConversionError(CasErrorReason::MissingField, {"inputs.designRequirements"},
+                                     "CAS ideal: inputs.designRequirements missing");
         auto dr = peas.at("inputs").at("designRequirements").get<DesignRequirements>();
         return PEAS::resolve_dimensional_values(dr.get_capacitance());
     }
 
     // DATASHEET (real): physical electrical.capacitance by default; stored modelParams.cs only when allowed.
     if (!peas.contains("capacitor"))
-        throw std::runtime_error("CAS real: 'capacitor' component missing from PEAS document");
+        throw CasConversionError(CasErrorReason::MissingField, {"capacitor"},
+                                 "CAS real: 'capacitor' component missing from PEAS document");
     auto capacitor = peas.at("capacitor").get<Capacitor>();
     if (!capacitor.get_manufacturer_info())
-        throw std::runtime_error("CAS real: capacitor.manufacturerInfo missing");
+        throw CasConversionError(CasErrorReason::MissingField, {"manufacturerInfo"},
+                                 "CAS real: capacitor.manufacturerInfo missing");
     const auto& datasheet = capacitor.get_manufacturer_info()->get_datasheet_info();
 
     if (fidelity.allowStoredModelParams) {
