@@ -12,9 +12,12 @@ using PEAS::Fidelity;
 #include <catch2/catch_test_macros.hpp>
 #define CHECK_MSG(cond, ...) do { INFO(__VA_ARGS__); CHECK(cond); } while (0)
 
+// The emitted C atom is a PEAS requirements seed ({capacitor:{}, inputs.designRequirements.capacitance})
+// since ac3e63c (2026-07-04): the shape CIAS, Kirchhoff's passive_atom_value and
+// validate_cias_structure ("has no inputs") read.
 static double leaf_capacitance(const json& leaf) {
-    return leaf.at("components").at(0).at("data").at("capacitor").at("manufacturerInfo")
-               .at("datasheetInfo").at("electrical").at("capacitance").at("nominal").get<double>();
+    return leaf.at("components").at(0).at("data").at("inputs").at("designRequirements")
+               .at("capacitance").at("nominal").get<double>();
 }
 
 TEST_CASE("CAS cas_to_cias", "[cas]") {
@@ -59,8 +62,8 @@ TEST_CASE("CAS real capacitor with ESR -> multi-atom (C + series R)", "[cas][rea
     REQUIRE(leaf.at("components").size() == 2);
     CHECK_MSG(leaf.at("components").at(0).at("name") == "C", "atom0 = C");
     CHECK_MSG(leaf.at("components").at(1).at("name") == "Resr", "atom1 = Resr (the ESR)");
-    double esr = leaf.at("components").at(1).at("data").at("resistor").at("manufacturerInfo")
-                     .at("datasheetInfo").at("electrical").at("resistance").at("nominal").get<double>();
+    double esr = leaf.at("components").at(1).at("data").at("inputs").at("designRequirements")
+                     .at("resistance").at("nominal").get<double>();
     CHECK_MSG(esr == 0.085, "ESR resistor value = 0.085 Ohm");
 
     // C and ESR share an internal node (series), and ports 1/2 are still exposed.
