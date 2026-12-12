@@ -313,6 +313,80 @@ TEST_CASE("CAS DATASHEET Panasonic EEUFR1V102: ESR from the dissipation factor a
     CHECK(refusal([&] { CAS::cas_to_cias(zeroDf, real, kFsw); }) == CAS::CasErrorReason::InvalidValue);
 }
 
+// Cornell Dubilier 381EL102M180K042 as TAS holds it (TAS/data/capacitors.ndjson, verbatim, 2026-12-12): esrPoints
+// 120 Hz .. 20 kHz, dissipationFactor 0.13 at 120 Hz, C 1 mF.
+static const char* k381EL = R"JSON({"capacitor": {"manufacturerInfo": {"name": "Cornell Dubilier", "reference": "381EL102M180K042", "datasheetUrl": "https://www.cde.com/resources/catalogs/381EL.pdf", "datasheetInfo": {"part": {"partNumber": "381EL102M180K042", "series": "381EL", "technology": "aluminum-electrolytic-wet", "case": "30x40"}, "electrical": {"capacitance": {"nominal": 0.001, "minimum": 0.0008, "maximum": 0.0012}, "ratedVoltage": 180.0, "voltageRatedDcMax": 180.0, "polarized": true, "esr": 0.1, "esrFrequency": 20000, "esrPoints": {"xLabel": "Frequency [Hz]", "xData": [120, 20000], "yLabel": "ESR [Ohm]", "yData": [0.19, 0.1], "conditions": {"temperature": 25}}, "rippleCurrent": 3.08, "rippleCurrentFrequency": 20000, "rippleCurrentTemperature": 105, "rippleCurrentPoints": {"xLabel": "Frequency [Hz]", "xData": [120, 20000], "yLabel": "Ripple current [A]", "yData": [2.2, 3.08], "conditions": {"temperature": 105}}, "dissipationFactor": 0.13, "dissipationFactorFrequency": 120}, "thermal": {"temperature": {"minimum": -40.0, "maximum": 105.0}}, "mechanical": {"dimensions": {"diameter": {"nominal": 0.03}, "length": {"nominal": 0.04}}, "shape": {"assembly": "Snap-In", "shapeType": "Radial Cylindrical"}}, "lifetime": {"lifetimeEndurance": 7000.0}, "provenance": [{"source": "manufacturerDatasheet", "sourceName": "Cornell Dubilier Type 381EL catalogue", "sourceUrl": "https://www.cde.com/resources/catalogs/381EL.pdf", "retrievedDate": "2026-11-08", "fields": ["part.partNumber", "part.series", "part.technology", "part.case", "electrical.capacitance", "electrical.ratedVoltage", "electrical.voltageRatedDcMax", "electrical.polarized", "electrical.esr", "electrical.esrFrequency", "electrical.esrPoints", "electrical.rippleCurrent", "electrical.rippleCurrentFrequency", "electrical.rippleCurrentTemperature", "electrical.rippleCurrentPoints", "electrical.dissipationFactor", "electrical.dissipationFactorFrequency", "thermal.temperature", "mechanical.dimensions.diameter", "mechanical.dimensions.length", "mechanical.shape", "lifetime.lifetimeEndurance", "manufacturerInfo.datasheetUrl"], "verification": "partNamed", "verificationDate": "2026-11-08", "verificationMethod": "Capacitance, rated voltage, ESR, ripple current with the stated test frequency and temperature, nominal case size, tolerance letter, category temperature range and endurance hours read from this exact part number's row of the Type 381EL catalogue ratings table and its specification table; capacitance and rated voltage compared with the codes in the part number"}]}}}})JSON";
+
+TEST_CASE("CAS DATASHEET 381EL102M180K042: outside its esrPoints the ESR is the dissipation factor's, never extrapolated",
+          "[cas][esrdf]") {
+    // Ruling 42 (Alf 2026-12-12, ABT #3049): no extrapolation; DF / (2 pi f_DF C) at the maker's test frequency,
+    // labelled ESR_FROM_DF, when the record states both DF and its frequency; else refused as before.
+    using Lo = CAS::CasLoweringRequest;
+    using Src = std::optional<CAS::EsrSource>;
+    const Fidelity real(Fidelity::Origin::DATASHEET);
+    const json doc = json::parse(k381EL);
+    auto without = [&](const char* key) {
+        json d = doc;
+        d["capacitor"]["manufacturerInfo"]["datasheetInfo"]["electrical"].erase(key);
+        return d;
+    };
+
+    SECTION("inside the curve, end points included: the curve, with or without a dissipation factor") {
+        // 5 kHz between 120 and 20000 Hz, log-log (python): 0.11899660479439371 Ohm.
+        for (const json& d : {doc, without("dissipationFactor"), without("dissipationFactorFrequency")}) {
+            for (const auto& [f, esr] : std::vector<std::pair<double, double>>{{120.0, 0.19}, {5e3, 0.11899660479439371}, {20e3, 0.1}}) {
+                INFO("f = " << f);
+                const CAS::CasLowering low = CAS::cas_lower(d, real, Lo::at_switching_frequency(f));
+                REQUIRE(low.esr);
+                CHECK(std::fabs(*low.esr - esr) < 1e-12);
+                CHECK(low.esrSource == Src(CAS::EsrSource::ESR_POINTS));
+                CHECK(low.esrFrequency == std::optional<double>(f));
+            }
+        }
+    }
+    SECTION("below and above the curve: DF at its own frequency") {
+        // 0.13 / (2 pi 120 1e-3) = 0.17241785501621998 Ohm (python).
+        for (const double f : {60.0, 119.0, 20001.0, 250e3}) {
+            INFO("f = " << f);
+            const CAS::CasLowering low = CAS::cas_lower(doc, real, Lo::at_switching_frequency(f));
+            REQUIRE(low.esr);
+            CHECK(std::fabs(*low.esr - 0.17241785501621998) < 1e-12);
+            CHECK(std::fabs(atom_value(low.leaf, "Resr", "resistor", "resistance") - 0.17241785501621998) < 1e-12);
+            CHECK(low.esrSource == Src(CAS::EsrSource::ESR_FROM_DF));
+            CHECK(low.esrFrequency == std::optional<double>(120.0));
+        }
+    }
+    // TEST INPUTS: the record with the DF, or the frequency it holds at, removed or null.
+    const std::vector<std::string> field = {"manufacturerInfo.datasheetInfo.electrical.esrPoints"};
+    auto null_of = [&](const char* key) {
+        json d = doc;
+        d["capacitor"]["manufacturerInfo"]["datasheetInfo"]["electrical"][key] = nullptr;
+        return d;
+    };
+    SECTION("outside the curve without a dissipation factor: refused") {
+        for (const json& d : {without("dissipationFactor"), null_of("dissipationFactor")})
+            for (const double f : {60.0, 250e3}) {
+                auto e = catch_error([&] { CAS::cas_to_cias(d, real, Lo::at_switching_frequency(f)); });
+                CHECK(reason_of(e) == CAS::CasErrorReason::EsrFrequencyOutsideCurve);
+                CHECK(fields_of(e) == field);
+            }
+    }
+    SECTION("outside the curve with a dissipation factor but not its frequency: refused") {
+        for (const json& d : {without("dissipationFactorFrequency"), null_of("dissipationFactorFrequency")})
+            for (const double f : {60.0, 250e3}) {
+                auto e = catch_error([&] { CAS::cas_to_cias(d, real, Lo::at_switching_frequency(f)); });
+                CHECK(reason_of(e) == CAS::CasErrorReason::EsrFrequencyOutsideCurve);
+                CHECK(fields_of(e) == field);
+            }
+    }
+    SECTION("outside the curve with an unusable dissipation factor: refused, InvalidValue") {
+        json d = doc;
+        d["capacitor"]["manufacturerInfo"]["datasheetInfo"]["electrical"]["dissipationFactor"] = 0.0;
+        CHECK(refusal([&] { CAS::cas_to_cias(d, real, Lo::at_switching_frequency(250e3)); })
+              == CAS::CasErrorReason::InvalidValue);
+    }
+}
+
 TEST_CASE("CAS DATASHEET ESR order: stored rs, esrPoints, DF, scalar esr", "[cas][wp0a2][esrorder]") {
     const Fidelity real(Fidelity::Origin::DATASHEET);
     // TEST INPUTS on UBY1H102MHL (DF 0.1 @ 120 Hz, esr 0.039, modelParams.rs 0.022): each source removed in turn.

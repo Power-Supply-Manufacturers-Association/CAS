@@ -18,6 +18,9 @@ namespace {
 // A capacitor with no ESR field is not a capacitor with zero ESR: absent -> EsrMissing, <= 0 -> InvalidValue; it is
 // never read as "negligible". Order (CasConverter.hpp): modelParams.rs (allowStoredModelParams only), esrPoints at
 // the switching frequency, DF at f_DF, scalar esr. `c` is the capacitance the leaf uses [F].
+// A curve that does not reach the switching frequency is never extrapolated (ruling 42 of 2026-12-12, ABT #3049: on
+// class-1 curves the extrapolated ESR is wrong by decades): the ESR then comes from the maker's dissipation factor at
+// its test frequency, or the part is refused when the record does not state both. The scalar esr does not stand in.
 struct ResolvedEsr { double esr; EsrSource source; std::optional<double> frequency; };
 
 constexpr double PI = 3.14159265358979323846;
@@ -34,15 +37,17 @@ double positive(double v, const std::string& field, const std::string& what) {
 
 bool stated(const json& el, const char* key) { return el.contains(key) && !el.at(key).is_null(); }
 
-// esrPoints (x = f [Hz], y = ESR [Ohm]) at f: linear in log(f) / log(ESR) between the neighbouring points; f must lie
-// in [first, last] (no extrapolation). The curve's frequencies strictly ascending and > 0, its ESR values > 0.
-double esr_from_points(const json& curve, double f) {
+// electrical.esrPoints: x = f [Hz], strictly ascending and > 0; y = ESR [Ohm], > 0.
+struct EsrCurve { std::vector<double> x, y; };
+
+EsrCurve read_esr_points(const json& curve) {
     const std::string field = ELECTRICAL + "esrPoints";
     if (!curve.is_object() || !curve.contains("xData") || !curve.contains("yData") || !curve.at("xData").is_array()
         || !curve.at("yData").is_array() || curve.at("xData").size() != curve.at("yData").size()
         || curve.at("xData").empty())
         fail(CasErrorReason::InvalidValue, {field}, "electrical.esrPoints needs xData / yData of equal, non-zero length");
-    std::vector<double> x, y;
+    EsrCurve c;
+    auto& [x, y] = c;
     for (size_t k = 0; k < curve.at("xData").size(); ++k) {
         const json& xv = curve.at("xData").at(k);
         const json& yv = curve.at("yData").at(k);
@@ -53,14 +58,33 @@ double esr_from_points(const json& curve, double f) {
         if (k > 0 && !(x[k] > x[k - 1]))
             fail(CasErrorReason::InvalidValue, {field}, "electrical.esrPoints frequencies are not strictly ascending");
     }
-    if (f < x.front() || f > x.back())
-        fail(CasErrorReason::EsrFrequencyOutsideCurve, {field},
-             "the switching frequency " + std::to_string(f) + " Hz is outside electrical.esrPoints (" +
-             std::to_string(x.front()) + " .. " + std::to_string(x.back()) + " Hz); the curve is not extrapolated");
+    return c;
+}
+
+// The curve at f: linear in log(f) / log(ESR) between the neighbouring points; nullopt when f is outside
+// [first, last] (no extrapolation).
+std::optional<double> esr_from_points(const EsrCurve& curve, double f) {
+    const auto& [x, y] = curve;
+    if (f < x.front() || f > x.back()) return std::nullopt;
     const size_t u = static_cast<size_t>(std::lower_bound(x.begin(), x.end(), f) - x.begin());
     if (x[u] == f) return y[u];
     const double w = (std::log(f) - std::log(x[u - 1])) / (std::log(x[u]) - std::log(x[u - 1]));
     return std::exp(std::log(y[u - 1]) + w * (std::log(y[u]) - std::log(y[u - 1])));
+}
+
+// ESR = DF / (2 pi f_DF C) from the stated electrical.dissipationFactor, at its own test frequency f_DF.
+ResolvedEsr esr_from_dissipation_factor(const json& el, double c) {
+    if (!el.at("dissipationFactor").is_number())
+        fail(CasErrorReason::InvalidValue, {ELECTRICAL + "dissipationFactor"}, "electrical.dissipationFactor is not a number");
+    const double df = positive(el.at("dissipationFactor").get<double>(), ELECTRICAL + "dissipationFactor",
+                               "electrical.dissipationFactor");
+    if (!stated(el, "dissipationFactorFrequency") || !el.at("dissipationFactorFrequency").is_number())
+        fail(CasErrorReason::MissingField, {ELECTRICAL + "dissipationFactorFrequency"},
+             "electrical.dissipationFactor is stated without the frequency it holds at "
+             "(electrical.dissipationFactorFrequency); ESR = DF / (2 pi f C) needs it");
+    const double fdf = positive(el.at("dissipationFactorFrequency").get<double>(),
+                                ELECTRICAL + "dissipationFactorFrequency", "electrical.dissipationFactorFrequency");
+    return {df / (2.0 * PI * fdf * c), EsrSource::ESR_FROM_DF, fdf};
 }
 
 ResolvedEsr resolve_esr(const json& peas, const PEAS::Fidelity& fidelity, const CasLoweringRequest& rq, double c) {
@@ -77,21 +101,16 @@ ResolvedEsr resolve_esr(const json& peas, const PEAS::Fidelity& fidelity, const 
     const json& el = peas.at("capacitor").at("manufacturerInfo").at("datasheetInfo").at("electrical");
     if (stated(el, "esrPoints")) {
         const double f = rq.switchingFrequency();
-        return {esr_from_points(el.at("esrPoints"), f), EsrSource::ESR_POINTS, f};
+        const EsrCurve curve = read_esr_points(el.at("esrPoints"));
+        if (const auto esr = esr_from_points(curve, f)) return {*esr, EsrSource::ESR_POINTS, f};
+        if (stated(el, "dissipationFactor") && stated(el, "dissipationFactorFrequency"))
+            return esr_from_dissipation_factor(el, c);
+        fail(CasErrorReason::EsrFrequencyOutsideCurve, {ELECTRICAL + "esrPoints"},
+             "the switching frequency " + std::to_string(f) + " Hz is outside electrical.esrPoints (" +
+             std::to_string(curve.x.front()) + " .. " + std::to_string(curve.x.back()) + " Hz); the curve is not "
+             "extrapolated, and the part does not state both dissipationFactor and dissipationFactorFrequency");
     }
-    if (stated(el, "dissipationFactor")) {
-        if (!el.at("dissipationFactor").is_number())
-            fail(CasErrorReason::InvalidValue, {ELECTRICAL + "dissipationFactor"}, "electrical.dissipationFactor is not a number");
-        const double df = positive(el.at("dissipationFactor").get<double>(), ELECTRICAL + "dissipationFactor",
-                                   "electrical.dissipationFactor");
-        if (!stated(el, "dissipationFactorFrequency") || !el.at("dissipationFactorFrequency").is_number())
-            fail(CasErrorReason::MissingField, {ELECTRICAL + "dissipationFactorFrequency"},
-                 "electrical.dissipationFactor is stated without the frequency it holds at "
-                 "(electrical.dissipationFactorFrequency); ESR = DF / (2 pi f C) needs it");
-        const double fdf = positive(el.at("dissipationFactorFrequency").get<double>(),
-                                    ELECTRICAL + "dissipationFactorFrequency", "electrical.dissipationFactorFrequency");
-        return {df / (2.0 * PI * fdf * c), EsrSource::ESR_FROM_DF, fdf};
-    }
+    if (stated(el, "dissipationFactor")) return esr_from_dissipation_factor(el, c);
     if (stated(el, "esr")) {
         const auto scalar = datasheet.get_electrical().get_esr();
         std::optional<double> fe;

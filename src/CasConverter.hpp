@@ -10,8 +10,10 @@
 //                             modelParams.rs                (only when allowStoredModelParams; STORED_MODEL_PARAMS)
 //                             electrical.esrPoints at the request's switching frequency (ESR_POINTS): linear
 //                               interpolation in log(f) / log(ESR) between the two neighbouring points (a datasheet
-//                               ESR(f) plot is log-log); a frequency outside the curve is refused
-//                               EsrFrequencyOutsideCurve, never extrapolated;
+//                               ESR(f) plot is log-log); never extrapolated: a frequency outside the curve takes
+//                               the ESR from the dissipation factor below (ESR_FROM_DF) when the record states both
+//                               dissipationFactor and dissipationFactorFrequency, else EsrFrequencyOutsideCurve
+//                               (ruling 42 of 2026-12-12, ABT #3049; the scalar esr does not stand in);
 //                             electrical.dissipationFactor at its stated dissipationFactorFrequency f_DF:
 //                               ESR = DF / (2 pi f_DF C) (ESR_FROM_DF: the value holds at f_DF, not at the switching
 //                               frequency; the result says so);
@@ -39,7 +41,8 @@ enum class CasErrorReason {
     OriginNotSupported,  // the fidelity origin does not apply to capacitors (MKF_MODEL is MAS-only)
     EsrMissing,          // DATASHEET: the part states no ESR (an unstated ESR is not zero ESR)
     InvalidValue,        // a stated value cannot be realised (e.g. ESR <= 0); fields() names it
-    EsrFrequencyOutsideCurve,  // the switching frequency is outside electrical.esrPoints (no extrapolation)
+    EsrFrequencyOutsideCurve,  // the switching frequency is outside electrical.esrPoints (no extrapolation) and
+                               // the record does not state both the dissipation factor and its frequency
     InvalidRequest       // the lowering request is malformed (fields() names the request field)
 };
 
@@ -47,7 +50,9 @@ enum class CasErrorReason {
 enum class EsrSource {
     STORED_MODEL_PARAMS,  // modelParams.rs (fidelity.allowStoredModelParams)
     ESR_POINTS,           // electrical.esrPoints read at the switching frequency
-    ESR_FROM_DF,          // DF / (2 pi f_DF C), valid at f_DF (electrical.dissipationFactorFrequency)
+    ESR_FROM_DF,          // DF / (2 pi f_DF C), valid at f_DF (electrical.dissipationFactorFrequency): no esrPoints,
+                          // or esrPoints that do not reach the switching frequency. A catalogue DF is usually a
+                          // maximum, so this ESR is an upper-side estimate
     SCALAR_ESR            // electrical.esr
 };
 
