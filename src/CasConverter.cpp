@@ -92,7 +92,7 @@ ResolvedEsr resolve_esr(const json& peas, const PEAS::Fidelity& fidelity, const 
     if (!capacitor.get_manufacturer_info())
         throw CasConversionError(CasErrorReason::MissingField, {"manufacturerInfo"},
                                  "CAS real: capacitor.manufacturerInfo missing");
-    const auto& datasheet = capacitor.get_manufacturer_info()->get_datasheet_info();
+    const auto datasheet = capacitor.get_manufacturer_info()->get_datasheet_info();  // a copy: the getter returns a temporary
     if (fidelity.allowStoredModelParams)
         if (auto mp = datasheet.get_model_params())
             if (auto rs = mp->get_rs())
@@ -145,7 +145,7 @@ double resolve_capacitance(const json& peas, const PEAS::Fidelity& fidelity) {
     if (!capacitor.get_manufacturer_info())
         throw CasConversionError(CasErrorReason::MissingField, {"manufacturerInfo"},
                                  "CAS real: capacitor.manufacturerInfo missing");
-    const auto& datasheet = capacitor.get_manufacturer_info()->get_datasheet_info();
+    const auto datasheet = capacitor.get_manufacturer_info()->get_datasheet_info();  // a copy: the getter returns a temporary
 
     if (fidelity.allowStoredModelParams) {
         if (auto mp = datasheet.get_model_params()) {
