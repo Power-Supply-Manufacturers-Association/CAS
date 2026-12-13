@@ -72,7 +72,7 @@ The capacitor object is closed and has three optional properties, constrained by
 | `name` | string | Yes | Manufacturer name |
 | `datasheetInfo` | object | Yes | Information extracted from the component datasheet |
 | `reference` | string | No | Manufacturer part number |
-| `status` | string (enum) | No | `production`, `prototype`, `nrnd`, `obsolete`, `preview` |
+| `status` | string (enum) | No | `production`, `prototype`, `nrnd`, `obsolete`, `preview`, `lastTimeBuy` |
 | `description` | string | No | Description of the part per its manufacturer |
 | `orderCode` | string | No | Manufacturer order code |
 | `orderableCodes` | array of [orderableCode](../../PEAS/docs/architecture.md#orderable-codes-proposal-2026-12-05-not-landed) | No | Every orderable code the manufacturer prints for this part besides `reference` (`{code*, packing, quantity, package, status}`) |
