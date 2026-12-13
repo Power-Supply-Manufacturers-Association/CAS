@@ -112,7 +112,7 @@ Basic part identification. An `allOf` extension of PEAS `datasheetInfoPartBase`.
 | `case` | string | No | No | Case or package code (e.g., "1210", "16x25") |
 | `safetyClass` | object | Yes | No | Interference-suppression safety class as certified (IEC 60384-14). See below. |
 | `qualification` | string | No | No | Qualification grade as the datasheet states it (e.g. `Industrial`, `Automotive (AEC-Q200)`). Absent = not stated; never inferred from a series name. |
-| `terminalFinish` | string (enum) | No | No | Finish of the solderable terminations as the datasheet states it: `matteTin`, `tinLead`, `gold`, `palladiumSilver`, `silver`, `nickel`. Absent = not stated. Defined in PEAS (`utils.json#/$defs/terminalFinish`). |
+| `terminalFinish` | string (enum) | No | No | Finish of the solderable terminations as the datasheet states it: `matteTin`, `tin` (matte not stated), `leadFreeTinAlloy`, `tinLead`, `gold`, `palladiumSilver`, `silver`, `nickel`. Absent = not stated. Defined in PEAS (`utils.json#/$defs/terminalFinish`). |
 | `qualifiedReliability` | object | Yes | No | Failure-rate level the part is qualified to (MIL-PRF-39003 / 39006 / 39014, QPL). See below. |
 
 ### safetyClass

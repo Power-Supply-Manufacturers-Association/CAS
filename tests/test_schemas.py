@@ -249,13 +249,13 @@ def test_part_qualification_is_a_string(cas_validator, mlcc_doc):
     assert_invalid(cas_validator, mlcc_doc)
 
 
-@pytest.mark.parametrize("value", ["matteTin", "tinLead", "gold", "palladiumSilver", "silver", "nickel"])
+@pytest.mark.parametrize("value", ["matteTin", "tin", "leadFreeTinAlloy", "tinLead", "gold", "palladiumSilver", "silver", "nickel"])
 def test_part_terminal_finish_accepted(cas_validator, mlcc_doc, value):
     _part(mlcc_doc)["terminalFinish"] = value
     assert_valid(cas_validator, mlcc_doc)
 
 
-@pytest.mark.parametrize("bad", ["SnPb", "tin", None])
+@pytest.mark.parametrize("bad", ["SnPb", "Tin", None])
 def test_part_terminal_finish_other_rejected(cas_validator, mlcc_doc, bad):
     _part(mlcc_doc)["terminalFinish"] = bad
     assert_invalid(cas_validator, mlcc_doc)
