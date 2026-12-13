@@ -199,6 +199,14 @@
                                 "null"
                             ]
                         },
+                        "qualification": {
+                            "description": "Qualification grade as the datasheet states it (e.g. Industrial, Automotive (AEC-Q200)). Absent = not stated; never inferred from a series name.",
+                            "type": "string"
+                        },
+                        "terminalFinish": {
+                            "description": "Finish of the solderable terminations as the datasheet states it. Absent = not stated.",
+                            "$ref": "https://psma.com/peas/utils.json#/$defs/terminalFinish"
+                        },
                         "qualifiedReliability": {
                             "description": "Failure-rate level this part is qualified to, for MIL-PRF-39003 / 39006 / 39014 and QPL parts. Part IDENTITY, beside `safetyClass` and `dielectricCode` rather than under `electrical`: the specification prints ONE ratings row covering every level, so the members of a rating differ ONLY by this and by their dash number. Without it, 4,878 of 6,373 MIL rows in the catalogue are byte-identical apart from a part number.",
                             "$ref": "https://psma.com/peas/utils.json#/$defs/qualifiedReliability"

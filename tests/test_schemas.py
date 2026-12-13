@@ -232,3 +232,30 @@ def test_y2_rating_inside_band_accepted(cas_validator, y2_doc, volts):
 def test_y2_rating_outside_band_rejected(cas_validator, y2_doc, volts):
     _y2_rating(y2_doc)["ratedVoltageAc"] = volts
     assert_invalid(cas_validator, y2_doc)
+
+
+# ---------------------------------------------------------------------------
+# part.qualification, part.terminalFinish (approved 2026-12-13)
+# ---------------------------------------------------------------------------
+
+def _part(doc):
+    return doc["capacitor"]["manufacturerInfo"]["datasheetInfo"]["part"]
+
+
+def test_part_qualification_is_a_string(cas_validator, mlcc_doc):
+    _part(mlcc_doc)["qualification"] = "Automotive (AEC-Q200)"
+    assert_valid(cas_validator, mlcc_doc)
+    _part(mlcc_doc)["qualification"] = True
+    assert_invalid(cas_validator, mlcc_doc)
+
+
+@pytest.mark.parametrize("value", ["matteTin", "tinLead", "gold", "palladiumSilver", "silver", "nickel"])
+def test_part_terminal_finish_accepted(cas_validator, mlcc_doc, value):
+    _part(mlcc_doc)["terminalFinish"] = value
+    assert_valid(cas_validator, mlcc_doc)
+
+
+@pytest.mark.parametrize("bad", ["SnPb", "tin", None])
+def test_part_terminal_finish_other_rejected(cas_validator, mlcc_doc, bad):
+    _part(mlcc_doc)["terminalFinish"] = bad
+    assert_invalid(cas_validator, mlcc_doc)
