@@ -11,12 +11,19 @@
 //                             electrical.esrPoints at the request's switching frequency (ESR_POINTS): linear
 //                               interpolation in log(f) / log(ESR) between the two neighbouring points (a datasheet
 //                               ESR(f) plot is log-log); never extrapolated: a frequency outside the curve takes
-//                               the ESR from the dissipation factor below (ESR_FROM_DF) when the record states both
+//                               the ESR from the impedance or dissipation factor below when the record states both
 //                               dissipationFactor and dissipationFactorFrequency, else EsrFrequencyOutsideCurve
 //                               (ruling 42 of 2026-12-12, ABT #3049; the scalar esr does not stand in);
+//                             aluminum-electrolytic-wet only: electrical.impedancePoints (ESR_FROM_IMPEDANCE): |Z| at
+//                               the switching frequency, or at 100 kHz when that is above the last point, where |Z| is
+//                               at least 3 / (2 pi f C); behind the scalar esr when no dissipation factor is stated;
 //                             electrical.dissipationFactor at its stated dissipationFactorFrequency f_DF:
-//                               ESR = DF / (2 pi f_DF C) (ESR_FROM_DF: the value holds at f_DF, not at the switching
-//                               frequency; the result says so);
+//                               ceramics (class 1, 2, 3) with f_DF up to 1 MHz: constant DF, ESR = DF / (2 pi f_s C)
+//                                 at the switching frequency f_s (CONSTANT_DF). When the record also states esr and
+//                                 esrFrequency f_e, and no esrPoints, and f_e is nearer f_s (log scale) than f_DF:
+//                                 ESR = esr f_e / f_s (CONSTANT_DF_FROM_ESR);
+//                               every other technology: ESR = DF / (2 pi f_DF C) (ESR_FROM_DF: the value holds at f_DF,
+//                                 not at the switching frequency; the result says so);
 //                             electrical.esr (SCALAR_ESR, at its esrFrequency when stated);
 //                           none stated -> EsrMissing; a value <= 0 or a malformed curve -> InvalidValue.
 //                           ESL is not lowered (no scalar ESL field).
@@ -42,7 +49,8 @@ enum class CasErrorReason {
     EsrMissing,          // DATASHEET: the part states no ESR (an unstated ESR is not zero ESR)
     InvalidValue,        // a stated value cannot be realised (e.g. ESR <= 0); fields() names it
     EsrFrequencyOutsideCurve,  // the switching frequency is outside electrical.esrPoints (no extrapolation) and
-                               // the record does not state both the dissipation factor and its frequency
+                               // the record states no usable impedance and not both the dissipation factor and its
+                               // frequency
     InvalidRequest       // the lowering request is malformed (fields() names the request field)
 };
 
@@ -53,7 +61,11 @@ enum class EsrSource {
     ESR_FROM_DF,          // DF / (2 pi f_DF C), valid at f_DF (electrical.dissipationFactorFrequency): no esrPoints,
                           // or esrPoints that do not reach the switching frequency. A catalogue DF is usually a
                           // maximum, so this ESR is an upper-side estimate
-    SCALAR_ESR            // electrical.esr
+    SCALAR_ESR,           // electrical.esr
+    CONSTANT_DF,          // ceramics: DF / (2 pi f_s C), the stated DF carried to the switching frequency f_s
+    CONSTANT_DF_FROM_ESR, // ceramics: esr f_e / f_s, the stated scalar esr carried to f_s at constant DF
+    ESR_FROM_IMPEDANCE    // wet aluminium: |Z| of electrical.impedancePoints, at most 6 % above the ESR below
+                          // self-resonance
 };
 
 // The lowering request: every field stated by the caller, no default.
@@ -74,7 +86,10 @@ struct CasLowering {
     std::optional<EsrSource> esrSource;   // DATASHEET only
     std::optional<double> esrFrequency;   // [Hz] the frequency the ESR holds at, when known (the switching
                                           // frequency for ESR_POINTS, f_DF for ESR_FROM_DF, esrFrequency for
-                                          // SCALAR_ESR when stated)
+                                          // SCALAR_ESR when stated, the switching frequency for CONSTANT_DF and
+                                          // CONSTANT_DF_FROM_ESR, the frequency |Z| was read at for ESR_FROM_IMPEDANCE)
+    std::optional<double> esrDatumFrequency;  // [Hz] the frequency of the stated value the ESR was computed from: f_DF,
+                                          // esrFrequency or the |Z| point; empty for ESR_POINTS and STORED_MODEL_PARAMS
 };
 
 class CasConversionError : public std::runtime_error {

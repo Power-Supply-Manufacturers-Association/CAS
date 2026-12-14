@@ -17,13 +17,35 @@ namespace {
 // Real series ESR at DATASHEET fidelity (ABT #3021 WP0 A part 2, proposal §12.2; decision (c) of 2026-12-08, §19).
 // A capacitor with no ESR field is not a capacitor with zero ESR: absent -> EsrMissing, <= 0 -> InvalidValue; it is
 // never read as "negligible". Order (CasConverter.hpp): modelParams.rs (allowStoredModelParams only), esrPoints at
-// the switching frequency, DF at f_DF, scalar esr. `c` is the capacitance the leaf uses [F].
+// the switching frequency, |Z| (wet aluminium), DF (ceramics: carried to the switching frequency), scalar esr.
+// `c` is the capacitance the leaf uses [F].
 // A curve that does not reach the switching frequency is never extrapolated (ruling 42 of 2026-12-12, ABT #3049: on
 // class-1 curves the extrapolated ESR is wrong by decades): the ESR then comes from the maker's dissipation factor at
 // its test frequency, or the part is refused when the record does not state both. The scalar esr does not stand in.
-struct ResolvedEsr { double esr; EsrSource source; std::optional<double> frequency; };
+// `frequency` is the frequency the ESR holds at, `datum` the one of the single-point value it was computed from.
+struct ResolvedEsr {
+    double esr;
+    EsrSource source;
+    std::optional<double> frequency;
+    std::optional<double> datum = std::nullopt;
+};
 
 constexpr double PI = 3.14159265358979323846;
+
+// Highest frequency at which a ceramic's stated DF (or ESR) is a property of the dielectric and may be carried to
+// another frequency: the ceramic test frequencies are 120 Hz, 1 kHz and 1 MHz. A value stated above that (an RF Q at
+// 1 GHz) is set by the metal, where the loss does not follow constant DF.
+constexpr double CERAMIC_DIELECTRIC_LOSS_MAX_FREQUENCY = 1e6;
+
+// |Z| is taken as the ESR only from this multiple of 1 / (2 pi f C) up. With |Z|^2 = ESR^2 + X^2 and, below
+// self-resonance, X at most 1 / (2 pi f C), ESR is then at least sqrt(1 - 1/9) |Z|, so |Z| is at most 6 % above it. The
+// record states no inductance, so an inductive |Z| (far above 100 kHz) cannot be told apart. On 2,027 tantalum and
+// aluminium records with both curves and |Z| at 100 kHz between 3 and 5 times the reactance, |Z| / ESR is 1.06 in the
+// median (10 % .. 90 %: 1.03 .. 1.11).
+constexpr double IMPEDANCE_OVER_REACTANCE_MIN = 3.0;
+
+// The frequency at which wet aluminium electrolytics are specified; their |Z| is read there when f_s is above the curve.
+constexpr double ELECTROLYTIC_IMPEDANCE_FREQUENCY = 100e3;
 const std::string ELECTRICAL = "manufacturerInfo.datasheetInfo.electrical.";
 
 [[noreturn]] void fail(CasErrorReason r, std::vector<std::string> fields, const std::string& msg) {
@@ -37,33 +59,36 @@ double positive(double v, const std::string& field, const std::string& what) {
 
 bool stated(const json& el, const char* key) { return el.contains(key) && !el.at(key).is_null(); }
 
-// electrical.esrPoints: x = f [Hz], strictly ascending and > 0; y = ESR [Ohm], > 0.
-struct EsrCurve { std::vector<double> x, y; };
+// electrical.esrPoints / impedancePoints: x = f [Hz], strictly ascending and > 0; y = ESR or |Z| [Ohm], > 0.
+struct OhmCurve { std::vector<double> x, y; };
 
-EsrCurve read_esr_points(const json& curve) {
-    const std::string field = ELECTRICAL + "esrPoints";
+OhmCurve read_ohm_curve(const json& el, const std::string& key) {
+    const json& curve = el.at(key);
+    const std::string field = ELECTRICAL + key;
     if (!curve.is_object() || !curve.contains("xData") || !curve.contains("yData") || !curve.at("xData").is_array()
         || !curve.at("yData").is_array() || curve.at("xData").size() != curve.at("yData").size()
         || curve.at("xData").empty())
-        fail(CasErrorReason::InvalidValue, {field}, "electrical.esrPoints needs xData / yData of equal, non-zero length");
-    EsrCurve c;
+        fail(CasErrorReason::InvalidValue, {field},
+             "electrical." + key + " needs xData / yData of equal, non-zero length");
+    OhmCurve c;
     auto& [x, y] = c;
     for (size_t k = 0; k < curve.at("xData").size(); ++k) {
         const json& xv = curve.at("xData").at(k);
         const json& yv = curve.at("yData").at(k);
         if (!xv.is_number() || !yv.is_number())
-            fail(CasErrorReason::InvalidValue, {field}, "electrical.esrPoints point " + std::to_string(k) + " is not numeric");
-        x.push_back(positive(xv.get<double>(), field, "an esrPoints frequency"));
-        y.push_back(positive(yv.get<double>(), field, "an esrPoints ESR"));
+            fail(CasErrorReason::InvalidValue, {field},
+                 "electrical." + key + " point " + std::to_string(k) + " is not numeric");
+        x.push_back(positive(xv.get<double>(), field, "an " + key + " frequency"));
+        y.push_back(positive(yv.get<double>(), field, "an " + key + " value"));
         if (k > 0 && !(x[k] > x[k - 1]))
-            fail(CasErrorReason::InvalidValue, {field}, "electrical.esrPoints frequencies are not strictly ascending");
+            fail(CasErrorReason::InvalidValue, {field}, "electrical." + key + " frequencies are not strictly ascending");
     }
     return c;
 }
 
-// The curve at f: linear in log(f) / log(ESR) between the neighbouring points; nullopt when f is outside
+// The curve at f: linear in log(f) / log(Ohm) between the neighbouring points; nullopt when f is outside
 // [first, last] (no extrapolation).
-std::optional<double> esr_from_points(const EsrCurve& curve, double f) {
+std::optional<double> ohm_at(const OhmCurve& curve, double f) {
     const auto& [x, y] = curve;
     if (f < x.front() || f > x.back()) return std::nullopt;
     const size_t u = static_cast<size_t>(std::lower_bound(x.begin(), x.end(), f) - x.begin());
@@ -84,7 +109,61 @@ ResolvedEsr esr_from_dissipation_factor(const json& el, double c) {
              "(electrical.dissipationFactorFrequency); ESR = DF / (2 pi f C) needs it");
     const double fdf = positive(el.at("dissipationFactorFrequency").get<double>(),
                                 ELECTRICAL + "dissipationFactorFrequency", "electrical.dissipationFactorFrequency");
-    return {df / (2.0 * PI * fdf * c), EsrSource::ESR_FROM_DF, fdf};
+    return {df / (2.0 * PI * fdf * c), EsrSource::ESR_FROM_DF, fdf, fdf};
+}
+
+bool is_ceramic(Technology t) {
+    return t == Technology::CERAMIC_CLASS_1 || t == Technology::CERAMIC_CLASS_2 || t == Technology::CERAMIC_CLASS_3;
+}
+
+// Ceramics: the stated loss carried to f_s at constant dissipation factor, ESR(f_s) = DF / (2 pi f_s C).
+//
+// What supports it: between 1 kHz and some hundred kHz a ceramic's loss is the dielectric's, and the dielectric's tan
+// delta moves slowly with frequency. Class 2 (ferroelectric BaTiO3): the domain-wall and relaxation losses are spread
+// over many decades, so tan delta is nearly flat. Class 1 (paraelectric): tan delta is flat too, but tiny, and what a
+// datasheet prints is usually the limit of the standard (0.1 %), several times the real value.
+// The catalogue's measured / simulated ESR curves (2026-12-14, 8,544 class-1 and 101 class-2 records with both; ratio
+// computed ESR / curve ESR at 300 kHz, median, 10 % .. 90 %): class 1 0.64 (0.21 .. 6.2), class 2 1.35 (0.30 .. 7.6);
+// the stated ESR kept unchanged: 52 (0.07 .. 1800) and 405 (88 .. 1700).
+// Where it ends: ESR = DF / (2 pi f C) falls with f, the electrodes and terminations add a resistance that does not.
+// Once the dielectric part has fallen to it, near self-resonance, the law gives too little: about 0.08x at the
+// |Z| minimum for class 2 and 0.01 .. 0.05x for class 1. That is above 1 MHz for a small part, but some hundred kHz for
+// tens of uF (28,000 class-2 curves alone, their own 1 kHz loss carried to 300 kHz: medians 0.23 .. 0.89x by maker).
+// So the result is the dielectric's share, not a worst case. The same resistance sets a Q or DF stated above 1 MHz, hence
+// CERAMIC_DIELECTRIC_LOSS_MAX_FREQUENCY.
+//
+// Two stated values (DF at f_DF and scalar esr at f_e, no esrPoints): the one nearer f_s on a log-frequency axis,
+// because the error of the law grows with the number of decades it carries a value over. On equal distance the DF.
+// The scalar is carried too (ESR(f_s) = esr f_e / f_s): it is the same loss figure, and kept unchanged from 100 kHz to
+// 300 kHz it is 2.9x too high in the median (8,544 class-1 records) against 0.97x when carried.
+std::optional<ResolvedEsr> ceramic_esr_at(const json& el, double fs, double c, bool scalarMayStandIn) {
+    const ResolvedEsr df = esr_from_dissipation_factor(el, c);
+    const double fdf = *df.datum;
+    const auto distance = [fs](double f) { return std::fabs(std::log(fs / f)); };
+    const bool dfUsable = fdf <= CERAMIC_DIELECTRIC_LOSS_MAX_FREQUENCY;
+    if (scalarMayStandIn && stated(el, "esr") && stated(el, "esrFrequency")) {
+        const double fe = positive(el.at("esrFrequency").get<double>(), ELECTRICAL + "esrFrequency",
+                                   "electrical.esrFrequency");
+        if (fe <= CERAMIC_DIELECTRIC_LOSS_MAX_FREQUENCY && (!dfUsable || distance(fe) < distance(fdf)))
+            return ResolvedEsr{positive(el.at("esr").get<double>(), ELECTRICAL + "esr", "electrical.esr") * fe / fs,
+                               EsrSource::CONSTANT_DF_FROM_ESR, fs, fe};
+    }
+    if (!dfUsable) return std::nullopt;
+    return ResolvedEsr{df.esr * fdf / fs, EsrSource::CONSTANT_DF, fs, fdf};
+}
+
+// Wet aluminium electrolytics: |Z| as the ESR. Their DF is stated at 120 Hz, where the oxide and the electrolyte both
+// lose; from some kHz on only the electrolyte's resistance is left and the ESR is flat, so neither constant DF nor the
+// 120 Hz ESR holds (1,073 records with both: the 120 Hz ESR is 5.6x the 100 kHz ESR in the median, constant DF
+// 0.007x). |Z| is read at f_s, or at 100 kHz when f_s is above the last point; nullopt when the curve has no such
+// point or |Z| is not clearly above the capacitive reactance.
+std::optional<ResolvedEsr> electrolytic_esr_from_impedance(const json& el, double fs, double c) {
+    if (!stated(el, "impedancePoints")) return std::nullopt;
+    const OhmCurve curve = read_ohm_curve(el, "impedancePoints");
+    const double f = fs > curve.x.back() ? ELECTROLYTIC_IMPEDANCE_FREQUENCY : fs;
+    const auto z = ohm_at(curve, f);
+    if (!z || *z < IMPEDANCE_OVER_REACTANCE_MIN / (2.0 * PI * f * c)) return std::nullopt;
+    return ResolvedEsr{*z, EsrSource::ESR_FROM_IMPEDANCE, f, f};
 }
 
 ResolvedEsr resolve_esr(const json& peas, const PEAS::Fidelity& fidelity, const CasLoweringRequest& rq, double c) {
@@ -99,23 +178,35 @@ ResolvedEsr resolve_esr(const json& peas, const PEAS::Fidelity& fidelity, const 
                 return {positive(*rs, "manufacturerInfo.datasheetInfo.modelParams.rs", "modelParams.rs"),
                         EsrSource::STORED_MODEL_PARAMS, std::nullopt};
     const json& el = peas.at("capacitor").at("manufacturerInfo").at("datasheetInfo").at("electrical");
+    const double f = rq.switchingFrequency();
+    const Technology technology = datasheet.get_part().get_technology();
+    // The stand-in for a missing curve, shared by "no esrPoints" and "esrPoints do not reach f_s"; only in the first
+    // case may the scalar esr take part (ruling 42). nullopt: the record states nothing it can be computed from.
+    const auto without_curve = [&](bool scalarMayStandIn) -> std::optional<ResolvedEsr> {
+        const bool df = stated(el, "dissipationFactor");
+        // a wet electrolytic's stated resistance stays ahead of |Z| where the scalar is the only other source
+        if (technology == Technology::ALUMINUM_ELECTROLYTIC_WET && (df || !scalarMayStandIn || !stated(el, "esr")))
+            if (const auto z = electrolytic_esr_from_impedance(el, f, c)) return z;
+        if (!df || (!scalarMayStandIn && !stated(el, "dissipationFactorFrequency"))) return std::nullopt;
+        if (is_ceramic(technology))
+            if (const auto r = ceramic_esr_at(el, f, c, scalarMayStandIn)) return r;
+        return esr_from_dissipation_factor(el, c);
+    };
     if (stated(el, "esrPoints")) {
-        const double f = rq.switchingFrequency();
-        const EsrCurve curve = read_esr_points(el.at("esrPoints"));
-        if (const auto esr = esr_from_points(curve, f)) return {*esr, EsrSource::ESR_POINTS, f};
-        if (stated(el, "dissipationFactor") && stated(el, "dissipationFactorFrequency"))
-            return esr_from_dissipation_factor(el, c);
+        const OhmCurve curve = read_ohm_curve(el, "esrPoints");
+        if (const auto esr = ohm_at(curve, f)) return {*esr, EsrSource::ESR_POINTS, f};
+        if (const auto r = without_curve(false)) return *r;
         fail(CasErrorReason::EsrFrequencyOutsideCurve, {ELECTRICAL + "esrPoints"},
              "the switching frequency " + std::to_string(f) + " Hz is outside electrical.esrPoints (" +
              std::to_string(curve.x.front()) + " .. " + std::to_string(curve.x.back()) + " Hz); the curve is not "
              "extrapolated, and the part does not state both dissipationFactor and dissipationFactorFrequency");
     }
-    if (stated(el, "dissipationFactor")) return esr_from_dissipation_factor(el, c);
+    if (const auto r = without_curve(true)) return *r;
     if (stated(el, "esr")) {
         const auto scalar = datasheet.get_electrical().get_esr();
         std::optional<double> fe;
         if (stated(el, "esrFrequency") && el.at("esrFrequency").is_number()) fe = el.at("esrFrequency").get<double>();
-        return {positive(*scalar, ELECTRICAL + "esr", "electrical.esr"), EsrSource::SCALAR_ESR, fe};
+        return {positive(*scalar, ELECTRICAL + "esr", "electrical.esr"), EsrSource::SCALAR_ESR, fe, fe};
     }
     fail(CasErrorReason::EsrMissing, {ELECTRICAL + "esrPoints", ELECTRICAL + "dissipationFactor", ELECTRICAL + "esr"},
          "the capacitor states no esrPoints, dissipationFactor or esr; an unstated ESR is not zero, so the part "
@@ -215,6 +306,7 @@ CasLowering cas_lower(const json& peas, const PEAS::Fidelity& fidelity, const Ca
         out.esr = r.esr;
         out.esrSource = r.source;
         out.esrFrequency = r.frequency;
+        out.esrDatumFrequency = r.datum;
     }
 
     json ports = json::array({json{{"name", "1"}}, json{{"name", "2"}}});
