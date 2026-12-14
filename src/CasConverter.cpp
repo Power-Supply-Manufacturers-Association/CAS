@@ -46,6 +46,11 @@ constexpr double IMPEDANCE_OVER_REACTANCE_MIN = 3.0;
 
 // The frequency at which wet aluminium electrolytics are specified; their |Z| is read there when f_s is above the curve.
 constexpr double ELECTROLYTIC_IMPEDANCE_FREQUENCY = 100e3;
+
+// From here up a wet aluminium electrolytic's ESR is the electrolyte's resistance and flat: an ESR stated at or above it
+// holds at any switching frequency at or above it. Makers state it at 10, 20 or 100 kHz; 100 Hz and 120 Hz values include
+// the oxide's loss. 1,073 records state both (2026-12-14): the stated ESR is 0.18x the 120 Hz one in the median.
+constexpr double ELECTROLYTIC_FLAT_ESR_MIN_FREQUENCY = 10e3;
 const std::string ELECTRICAL = "manufacturerInfo.datasheetInfo.electrical.";
 
 [[noreturn]] void fail(CasErrorReason r, std::vector<std::string> fields, const std::string& msg) {
@@ -152,6 +157,15 @@ std::optional<ResolvedEsr> ceramic_esr_at(const json& el, double fs, double c, b
     return ResolvedEsr{df.esr * fdf / fs, EsrSource::CONSTANT_DF, fs, fdf};
 }
 
+// Wet aluminium electrolytics: the stated scalar esr, where both its test frequency and f_s lie in the flat region
+// (from ELECTROLYTIC_FLAT_ESR_MIN_FREQUENCY on, see below). nullopt: the record states no such value.
+std::optional<ResolvedEsr> electrolytic_esr_stated(const json& el, double fs) {
+    if (!stated(el, "esr") || !stated(el, "esrFrequency") || !el.at("esrFrequency").is_number()) return std::nullopt;
+    const double fe = positive(el.at("esrFrequency").get<double>(), ELECTRICAL + "esrFrequency", "electrical.esrFrequency");
+    if (fe < ELECTROLYTIC_FLAT_ESR_MIN_FREQUENCY || fs < ELECTROLYTIC_FLAT_ESR_MIN_FREQUENCY) return std::nullopt;
+    return ResolvedEsr{positive(el.at("esr").get<double>(), ELECTRICAL + "esr", "electrical.esr"), EsrSource::SCALAR_ESR, fe, fe};
+}
+
 // Wet aluminium electrolytics: |Z| as the ESR. Their DF is stated at 120 Hz, where the oxide and the electrolyte both
 // lose; from some kHz on only the electrolyte's resistance is left and the ESR is flat, so neither constant DF nor the
 // 120 Hz ESR holds (1,073 records with both: the 120 Hz ESR is 5.6x the 100 kHz ESR in the median, constant DF
@@ -184,7 +198,10 @@ ResolvedEsr resolve_esr(const json& peas, const PEAS::Fidelity& fidelity, const 
     // case may the scalar esr take part (ruling 42). nullopt: the record states nothing it can be computed from.
     const auto without_curve = [&](bool scalarMayStandIn) -> std::optional<ResolvedEsr> {
         const bool df = stated(el, "dissipationFactor");
-        // a wet electrolytic's stated resistance stays ahead of |Z| where the scalar is the only other source
+        // a wet electrolytic's resistance stated in the flat region comes first (ruling 140 of 2026-12-14)
+        if (technology == Technology::ALUMINUM_ELECTROLYTIC_WET && scalarMayStandIn)
+            if (const auto r = electrolytic_esr_stated(el, f)) return r;
+        // the scalar without a usable frequency stays ahead of |Z| where it is the only other source
         if (technology == Technology::ALUMINUM_ELECTROLYTIC_WET && (df || !scalarMayStandIn || !stated(el, "esr")))
             if (const auto z = electrolytic_esr_from_impedance(el, f, c)) return z;
         if (!df || (!scalarMayStandIn && !stated(el, "dissipationFactorFrequency"))) return std::nullopt;

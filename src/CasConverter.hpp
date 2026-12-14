@@ -14,6 +14,8 @@
 //                               the ESR from the impedance or dissipation factor below when the record states both
 //                               dissipationFactor and dissipationFactorFrequency, else EsrFrequencyOutsideCurve
 //                               (ruling 42 of 2026-12-12, ABT #3049; the scalar esr does not stand in);
+//                             aluminum-electrolytic-wet only: electrical.esr stated at 10 kHz or above, for a switching
+//                               frequency of 10 kHz or above (SCALAR_ESR; 2026-12-14, replaces "DF first" of 2026-12-08);
 //                             aluminum-electrolytic-wet only: electrical.impedancePoints (ESR_FROM_IMPEDANCE): |Z| at
 //                               the switching frequency, or at 100 kHz when that is above the last point, where |Z| is
 //                               at least 3 / (2 pi f C); behind the scalar esr when no dissipation factor is stated;

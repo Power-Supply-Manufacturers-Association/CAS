@@ -184,13 +184,12 @@ TEST_CASE("CAS DATASHEET Nichicon UBY1H102MHL -> C in series with its stated ESR
     json leaf = CAS::cas_to_cias(doc, Fidelity(Fidelity::Origin::DATASHEET), kFsw);
     REQUIRE(leaf.at("components").size() == 2);
     CHECK(atom_value(leaf, "C", "capacitor", "capacitance") == 1e-3);
-    // Decision (c) 2026-12-08 puts DF ahead of the scalar esr; Alf 2026-12-08 approved this assertion change
-    // (old: Resr == 0.039, the scalar electrical.esr). New: DF 0.1 at 120 Hz, C 1 mF -> ESR = DF / (2 pi f C)
-    // = 0.1326291192 Ohm (python: 0.1 / (2 * math.pi * 120 * 1e-3) = 0.13262911924324614), ESR_FROM_DF at 120 Hz.
-    CHECK(std::fabs(atom_value(leaf, "Resr", "resistor", "resistance") - 0.1326291192) < 1e-10);
+    // Alf 2026-12-14: a wet electrolytic's ESR stated near 100 kHz comes ahead of the 120 Hz loss figure (from
+    // 2026-12-08 to then: DF 0.1 at 120 Hz, 0.1326291192 Ohm, ESR_FROM_DF at 120 Hz).
+    CHECK(atom_value(leaf, "Resr", "resistor", "resistance") == 0.039);
     const CAS::CasLowering low = CAS::cas_lower(doc, Fidelity(Fidelity::Origin::DATASHEET), kFsw);
-    CHECK(low.esrSource == std::optional<CAS::EsrSource>(CAS::EsrSource::ESR_FROM_DF));
-    CHECK(low.esrFrequency == std::optional<double>(120.0));
+    CHECK(low.esrSource == std::optional<CAS::EsrSource>(CAS::EsrSource::SCALAR_ESR));
+    CHECK(low.esrFrequency == std::optional<double>(100e3));
     // allowStoredModelParams: modelParams.rs replaces the ESR, modelParams.cs the capacitance.
     json stored = CAS::cas_to_cias(doc, Fidelity(Fidelity::Origin::DATASHEET, true), kFsw);
     REQUIRE(stored.at("components").size() == 2);
@@ -537,4 +536,24 @@ TEST_CASE("CAS wet aluminium: |Z| stands for the ESR where it is clearly resisti
     electrical_of(uby).erase("dissipationFactor");
     electrical_of(uby)["impedancePoints"] = json{{"xData", {100e3}}, {"yData", {0.05}}};
     check_esr(uby, 100e3, 0.039, Esr::SCALAR_ESR, 100e3, 100e3);
+}
+
+TEST_CASE("CAS wet aluminium: an ESR stated from 10 kHz up comes ahead of |Z| and of the 120 Hz loss figure", "[cas][esrstated]") {
+    const json uby = json::parse(kUBY1H102MHL);   // esr 0.039 Ohm at 100 kHz, DF 0.1 at 120 Hz, C 1 mF
+    const double atDf = 0.13262911924324614;      // python: 0.1 / (2 * math.pi * 120 * 1e-3)
+    check_esr(uby, 300e3, 0.039, Esr::SCALAR_ESR, 100e3, 100e3);
+    check_esr(uby, 10e3, 0.039, Esr::SCALAR_ESR, 100e3, 100e3);
+    check_esr(uby, 9.9e3, atDf, Esr::ESR_FROM_DF, 120.0, 120.0);      // f_s below the flat region
+    // TEST INPUTS on the record: the stated frequency moved, |Z| added, the DF's frequency removed, retyped
+    auto with = [&](const char* key, const json& v) { json d = uby; electrical_of(d)[key] = v; return d; };
+    check_esr(with("esrFrequency", 10e3), 300e3, 0.039, Esr::SCALAR_ESR, 10e3, 10e3);
+    check_esr(with("esrFrequency", 120.0), 300e3, atDf, Esr::ESR_FROM_DF, 120.0, 120.0);
+    check_esr(with("impedancePoints", json{{"xData", {100e3}}, {"yData", {0.05}}}), 300e3, 0.039, Esr::SCALAR_ESR, 100e3, 100e3);
+    json noDfFrequency = uby;                                          // refused before: a DF without its frequency
+    electrical_of(noDfFrequency).erase("dissipationFactorFrequency");
+    check_esr(noDfFrequency, 300e3, 0.039, Esr::SCALAR_ESR, 100e3, 100e3);
+    json polymer = uby;
+    polymer["capacitor"]["manufacturerInfo"]["datasheetInfo"]["part"]["technology"] = "aluminum-electrolytic-polymer";
+    check_esr(polymer, 300e3, atDf, Esr::ESR_FROM_DF, 120.0, 120.0);   // only wet aluminium
+    CHECK(refusal([&] { lower_at(with("esr", 0.0), 300e3); }) == CAS::CasErrorReason::InvalidValue);
 }
