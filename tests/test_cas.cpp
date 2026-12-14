@@ -392,7 +392,7 @@ TEST_CASE("CAS DATASHEET ESR order: stored rs, esrPoints, DF, scalar esr", "[cas
     json uby = json::parse(kUBY1H102MHL);
     CHECK(CAS::cas_lower(uby, Fidelity(Fidelity::Origin::DATASHEET, true), kFsw).esrSource
           == std::optional<CAS::EsrSource>(CAS::EsrSource::STORED_MODEL_PARAMS));
-    CHECK(CAS::cas_lower(uby, real, kFsw).esrSource == std::optional<CAS::EsrSource>(CAS::EsrSource::ESR_FROM_DF));
+    CHECK(CAS::cas_lower(uby, real, kFsw).esrSource == std::optional<CAS::EsrSource>(CAS::EsrSource::SCALAR_ESR));   // Alf 2026-12-14: stated near 100 kHz, ahead of the DF
     uby["capacitor"]["manufacturerInfo"]["datasheetInfo"]["electrical"].erase("dissipationFactor");
     const CAS::CasLowering scalar = CAS::cas_lower(uby, real, kFsw);
     CHECK(scalar.esrSource == std::optional<CAS::EsrSource>(CAS::EsrSource::SCALAR_ESR));
