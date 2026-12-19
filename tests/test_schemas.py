@@ -259,3 +259,37 @@ def test_part_terminal_finish_accepted(cas_validator, mlcc_doc, value):
 def test_part_terminal_finish_other_rejected(cas_validator, mlcc_doc, bad):
     _part(mlcc_doc)["terminalFinish"] = bad
     assert_invalid(cas_validator, mlcc_doc)
+
+
+# ---------------------------------------------------------------------------
+# part.builtInFuse (approved 2026-12-20): optional boolean, tantalum technologies only
+# ---------------------------------------------------------------------------
+TANTALUM = ["tantalum-wet", "tantalum-mno2", "tantalum-polymer"]
+
+
+@pytest.mark.parametrize("technology", TANTALUM)
+@pytest.mark.parametrize("value", [True, False])
+def test_part_built_in_fuse_accepted_on_tantalum(cas_validator, mlcc_doc, technology, value):
+    _part(mlcc_doc)["technology"] = technology
+    _part(mlcc_doc)["builtInFuse"] = value
+    assert_valid(cas_validator, mlcc_doc)
+
+
+@pytest.mark.parametrize("technology", TANTALUM)
+def test_part_built_in_fuse_is_optional(cas_validator, mlcc_doc, technology):
+    _part(mlcc_doc)["technology"] = technology
+    assert_valid(cas_validator, mlcc_doc)
+
+
+@pytest.mark.parametrize("bad", ["yes", 1, None])
+def test_part_built_in_fuse_non_boolean_rejected(cas_validator, mlcc_doc, bad):
+    _part(mlcc_doc)["technology"] = "tantalum-mno2"
+    _part(mlcc_doc)["builtInFuse"] = bad
+    assert_invalid(cas_validator, mlcc_doc)
+
+
+@pytest.mark.parametrize("technology", ["ceramic-class-2", "aluminum-electrolytic-wet", "niobium-oxide", "film-polypropylene"])
+def test_part_built_in_fuse_rejected_on_non_tantalum(cas_validator, mlcc_doc, technology):
+    _part(mlcc_doc)["technology"] = technology
+    _part(mlcc_doc)["builtInFuse"] = True
+    assert_invalid(cas_validator, mlcc_doc)

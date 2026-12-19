@@ -113,6 +113,7 @@ Basic part identification. An `allOf` extension of PEAS `datasheetInfoPartBase`.
 | `safetyClass` | object | Yes | No | Interference-suppression safety class as certified (IEC 60384-14). See below. |
 | `qualification` | string | No | No | Qualification grade as the datasheet states it (e.g. `Industrial`, `Automotive (AEC-Q200)`). Absent = not stated; never inferred from a series name. |
 | `terminalFinish` | string (enum) | No | No | Finish of the solderable terminations as the datasheet states it: `matteTin`, `tin` (matte not stated), `leadFreeTinAlloy`, `tinLead`, `gold`, `palladiumSilver`, `silver`, `nickel`. Absent = not stated. Defined in PEAS (`utils.json#/$defs/terminalFinish`). |
+| `builtInFuse` | boolean | No | No | `true` when the datasheet states a built-in fuse that opens on a short-circuit failure (fail-safe, e.g. KEMET T496); `false` when stated unfused. Absent = not stated. Never inferred from the part number or series. **Tantalum technologies only** (`tantalum-wet`, `tantalum-mno2`, `tantalum-polymer`); any other technology rejects it |
 | `qualifiedReliability` | object | Yes | No | Failure-rate level the part is qualified to (MIL-PRF-39003 / 39006 / 39014, QPL). See below. |
 
 ### safetyClass

@@ -650,12 +650,32 @@
                                     }
                                 }
                             ]
+                        },
+                        "builtInFuse": {
+                            "description": "True when the datasheet states the part has a built-in (internal) fuse that opens on a short-circuit failure (fail-safe, e.g. KEMET T496). False when the datasheet states the part is unfused. Absent = not stated. Never inferred from the part number or series name. Applies to tantalum technologies only (tantalum-wet, tantalum-mno2, tantalum-polymer); every other technology rejects it.",
+                            "type": "boolean"
                         }
                     },
                     "additionalProperties": false,
                     "required": [
                         "technology"
-                    ]
+                    ],
+                    "if": {
+                        "required": [
+                            "builtInFuse"
+                        ]
+                    },
+                    "then": {
+                        "properties": {
+                            "technology": {
+                                "enum": [
+                                    "tantalum-wet",
+                                    "tantalum-mno2",
+                                    "tantalum-polymer"
+                                ]
+                            }
+                        }
+                    }
                 }
             ]
         },
