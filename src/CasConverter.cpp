@@ -137,21 +137,37 @@ bool is_ceramic(Technology t) {
 // So the result is the dielectric's share, not a worst case. The same resistance sets a Q or DF stated above 1 MHz, hence
 // CERAMIC_DIELECTRIC_LOSS_MAX_FREQUENCY.
 //
-// Two stated values (DF at f_DF and scalar esr at f_e, no esrPoints): the one nearer f_s on a log-frequency axis,
-// because the error of the law grows with the number of decades it carries a value over. On equal distance the DF.
-// The scalar is carried too (ESR(f_s) = esr f_e / f_s): it is the same loss figure, and kept unchanged from 100 kHz to
-// 300 kHz it is 2.9x too high in the median (8,544 class-1 records) against 0.97x when carried.
+// Two stated values (DF at f_DF and scalar esr at f_e, both up to 1 MHz, no esrPoints): the two-term law of ruling 174
+// (2026-12-19), replacing the constant-DF carry of the scalar (ruling 138, which put GRM188R71E105KA12D's 0.06 Ohm at
+// 1 MHz at 0.40 Ohm at 149 kHz, an implied DF of 0.38 against its stated 0.025):
+//   ESR(f_s) = R_series + DF / (2 pi f_s C),   R_series = esr - DF / (2 pi f_e C).
+// The scalar holds the dielectric's loss at f_e plus the electrodes' and terminations' resistance, which does not move
+// with f; the DF gives the dielectric's share. Checked on the catalogue's ESR curves (2026-12-19), taking the curve at
+// 1 MHz as the stated esr and the record's own DF, ratio law / curve at 300 kHz, median (10 % .. 90 %): class 2
+// 1.16 (1.05 .. 1.51) against 1.96 carried at constant DF, class 3 1.03 (0.86 .. 1.38) against 2.21; class 1 0.62
+// (0.45 .. 1.29) against 1.04 (its loss below 1 MHz follows 1/f more closely than its stated DF limit says).
+// R_series < 0 (the stated esr is below the DF's share at f_e; DF limits are maxima): refused, never clamped.
+// DF stated above 1 MHz (not the dielectric's) with esr at f_e up to 1 MHz: the scalar as stated (SCALAR_ESR), as for a
+// ceramic that states esr and no DF. esr above 1 MHz: not used, the DF alone (CONSTANT_DF).
 std::optional<ResolvedEsr> ceramic_esr_at(const json& el, double fs, double c, bool scalarMayStandIn) {
     const ResolvedEsr df = esr_from_dissipation_factor(el, c);
     const double fdf = *df.datum;
-    const auto distance = [fs](double f) { return std::fabs(std::log(fs / f)); };
     const bool dfUsable = fdf <= CERAMIC_DIELECTRIC_LOSS_MAX_FREQUENCY;
     if (scalarMayStandIn && stated(el, "esr") && stated(el, "esrFrequency")) {
         const double fe = positive(el.at("esrFrequency").get<double>(), ELECTRICAL + "esrFrequency",
                                    "electrical.esrFrequency");
-        if (fe <= CERAMIC_DIELECTRIC_LOSS_MAX_FREQUENCY && (!dfUsable || distance(fe) < distance(fdf)))
-            return ResolvedEsr{positive(el.at("esr").get<double>(), ELECTRICAL + "esr", "electrical.esr") * fe / fs,
-                               EsrSource::CONSTANT_DF_FROM_ESR, fs, fe};
+        if (fe <= CERAMIC_DIELECTRIC_LOSS_MAX_FREQUENCY) {
+            const double esr = positive(el.at("esr").get<double>(), ELECTRICAL + "esr", "electrical.esr");
+            if (!dfUsable) return ResolvedEsr{esr, EsrSource::SCALAR_ESR, fe, fe};
+            const double dfShare = df.esr * fdf / fe;   // DF / (2 pi f_e C)
+            const double series = esr - dfShare;
+            if (series < 0.0)
+                fail(CasErrorReason::EsrBelowDissipationFactorShare, {ELECTRICAL + "esr", ELECTRICAL + "dissipationFactor"},
+                     "electrical.esr " + std::to_string(esr) + " Ohm at " + std::to_string(fe) + " Hz is below the "
+                     "dissipation factor's share there, DF / (2 pi f C) = " + std::to_string(dfShare) + " Ohm; the "
+                     "series resistance of ESR = R_series + DF / (2 pi f C) would be negative");
+            return ResolvedEsr{series + df.esr * fdf / fs, EsrSource::ESR_SERIES_PLUS_DF, fs, fe};
+        }
     }
     if (!dfUsable) return std::nullopt;
     return ResolvedEsr{df.esr * fdf / fs, EsrSource::CONSTANT_DF, fs, fdf};

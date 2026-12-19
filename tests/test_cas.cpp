@@ -488,18 +488,66 @@ TEST_CASE("CAS ceramics: the dissipation factor is carried to the switching freq
     CHECK(refusal([&] { lower_at(noFreq, 300e3); }) == CAS::CasErrorReason::MissingField);
 }
 
-TEST_CASE("CAS ceramics with DF and scalar esr: the value nearer the switching frequency", "[cas][esrlaw]") {
-    // DF at 1 kHz, esr 0.06 Ohm at 1 MHz: the midpoint on a log axis is sqrt(1e3 1e6) = 31.6 kHz
+// Murata GRM188R71E105KA12D, class 2 (TAS catalogue record; curves, thermal, factors, model params, provenance dropped): C 1 uF, DF 0.025 at 1 kHz AND esr 0.06 Ohm
+// at 1 MHz; ruling 174's example.
+static const char* kGRM188R71E105 = R"JSON({"capacitor":{"manufacturerInfo":{"datasheetInfo":{"part":{"partNumber":"GRM188R71E105KA12D","series":"GRM","technology":"ceramic-class-2","case":"0603","dielectricCode":"X7R"},"electrical":{"capacitance":{"nominal":1e-06,"minimum":9e-07,"maximum":1.1e-06},"ratedVoltage":25,"dissipationFactor":0.025,"dissipationFactorFrequency":1000,"esr":0.06,"esrFrequency":1000000.0},"mechanical":{"dimensions":{"width":{"nominal":0.0008},"length":{"nominal":0.0016,"minimum":0.00144,"maximum":0.0017600000000000003},"height":{"nominal":0.0008,"minimum":0.00072,"maximum":0.0008800000000000001}},"shape":{"assembly":"SMT","shapeType":"SMD Chip","footprint":{"nominal":2.4e-06}},"landPattern":{"pattern":"singleRow","originDatum":"padCentroid","pads":[{"id":"1","x":-0.000775,"y":0.0,"shape":"rectangle","width":0.0009,"height":0.00095},{"id":"2","x":0.000775,"y":0.0,"shape":"rectangle","width":0.0009,"height":0.00095}]}}},"name":"Murata","datasheetUrl":"https://pim.murata.com/en-global/pim/details/?partNum=GRM188R71E105KA12D","reference":"GRM188R71E105KA12D"}}})JSON";
+
+// Ruling 174 (2026-12-19): ESR(f) = R_series + DF / (2 pi f C), R_series = esr - DF / (2 pi f_e C). Expected values
+// computed independently (mpmath, 30 digits).
+TEST_CASE("CAS ceramics with DF and scalar esr: series resistance plus the DF term", "[cas][esrlaw]") {
+    // GRM21BR71E474KA01L: C 0.47 uF, DF 0.025 at 1 kHz, esr 0.06 Ohm at 1 MHz; R_series 0.0515344 Ohm
     const json doc = json::parse(kGRM21BR);
-    check_esr(doc, 300e3, 0.2, Esr::CONSTANT_DF_FROM_ESR, 300e3, 1e6);
-    check_esr(doc, 32e3, 1.875, Esr::CONSTANT_DF_FROM_ESR, 32e3, 1e6);
-    check_esr(doc, 31e3, 0.27308672459144706, Esr::CONSTANT_DF, 31e3, 1e3);
-    // both at 1 kHz: the DF
-    check_esr(json::parse(kC0603C474), 300e3, 0.028218961541116198, Esr::CONSTANT_DF, 300e3, 1e3);
-    // TEST INPUT: esr without its frequency has no distance to f_s -> the DF
+    check_esr(doc, 300e3, 0.079753273078781335, Esr::ESR_SERIES_PLUS_DF, 300e3, 1e6);
+    check_esr(doc, 32e3, 0.31608707598562948, Esr::ESR_SERIES_PLUS_DF, 32e3, 1e6);
+    check_esr(doc, 31e3, 0.3246210361291122, Esr::ESR_SERIES_PLUS_DF, 31e3, 1e6);
+    // at its own frequency the law returns the stated esr
+    check_esr(doc, 1e6, 0.06, Esr::ESR_SERIES_PLUS_DF, 1e6, 1e6);
+    // TEST INPUT: esr without its frequency has no DF share to subtract -> the DF alone
     json noFe = doc;
     electrical_of(noFe).erase("esrFrequency");
     check_esr(noFe, 300e3, 0.028218961541116198, Esr::CONSTANT_DF, 300e3, 1e3);
+}
+
+TEST_CASE("CAS ceramic two-term ESR law (ruling 174): GRM188R71E105KA12D and the edge cases", "[cas][esrlaw][esrlaw174]") {
+    const json grm = json::parse(kGRM188R71E105);
+    // R_series = 0.06 - 0.025 / (2 pi 1 MHz 1 uF) = 0.0560211 Ohm; at 149 kHz + 0.0267039 = 0.0827250 Ohm
+    // (ruling 138 gave 0.06 x 1 MHz / 149 kHz = 0.4027 Ohm)
+    check_esr(grm, 149e3, 0.082724975934765592, Esr::ESR_SERIES_PLUS_DF, 149e3, 1e6);
+    check_esr(grm, 100e3, 0.095809862195676452, Esr::ESR_SERIES_PLUS_DF, 100e3, 1e6);
+    SECTION("only esr stated (no DF): the scalar as stated, at its frequency (unchanged)") {
+        json d = grm;
+        electrical_of(d).erase("dissipationFactor");
+        electrical_of(d).erase("dissipationFactorFrequency");
+        check_esr(d, 149e3, 0.06, Esr::SCALAR_ESR, 1e6, 1e6);
+    }
+    SECTION("only DF stated: the DF term alone (unchanged)") {
+        json d = grm;
+        electrical_of(d).erase("esr");
+        electrical_of(d).erase("esrFrequency");
+        check_esr(d, 300e3, 0.013262911924324613, Esr::CONSTANT_DF, 300e3, 1e3);
+    }
+    SECTION("TEST INPUT: DF stated at 1 GHz (not the dielectric's): the scalar as stated") {
+        json d = grm;
+        electrical_of(d)["dissipationFactorFrequency"] = 1e9;
+        check_esr(d, 149e3, 0.06, Esr::SCALAR_ESR, 1e6, 1e6);
+    }
+    SECTION("TEST INPUT: esr stated above 1 MHz is not used: the DF term alone") {
+        json d = grm;
+        electrical_of(d)["esrFrequency"] = 1e8;
+        check_esr(d, 300e3, 0.013262911924324613, Esr::CONSTANT_DF, 300e3, 1e3);
+    }
+    SECTION("esr below the DF's share at its frequency: refused, never clamped (KEMET C0603C474K5RAC7210)") {
+        // esr 0.1 Ohm at 1 kHz, DF 0.025 at 1 kHz, 0.47 uF: the DF share there is 8.4657 Ohm, R_series -8.3657 Ohm
+        const json kemet = json::parse(kC0603C474);
+        try {
+            lower_at(kemet, 300e3);
+            FAIL("expected a refusal");
+        } catch (const CAS::CasConversionError& e) {
+            CHECK(e.reason() == CAS::CasErrorReason::EsrBelowDissipationFactorShare);
+            CHECK(e.fields() == std::vector<std::string>{"manufacturerInfo.datasheetInfo.electrical.esr",
+                                                         "manufacturerInfo.datasheetInfo.electrical.dissipationFactor"});
+        }
+    }
 }
 
 TEST_CASE("CAS wet aluminium: |Z| stands for the ESR where it is clearly resistive", "[cas][esrz]") {

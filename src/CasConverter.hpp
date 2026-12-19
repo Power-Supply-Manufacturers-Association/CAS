@@ -22,8 +22,13 @@
 //                             electrical.dissipationFactor at its stated dissipationFactorFrequency f_DF:
 //                               ceramics (class 1, 2, 3) with f_DF up to 1 MHz: constant DF, ESR = DF / (2 pi f_s C)
 //                                 at the switching frequency f_s (CONSTANT_DF). When the record also states esr and
-//                                 esrFrequency f_e, and no esrPoints, and f_e is nearer f_s (log scale) than f_DF:
-//                                 ESR = esr f_e / f_s (CONSTANT_DF_FROM_ESR);
+//                                 esrFrequency f_e up to 1 MHz, and no esrPoints: the two-term law (ruling 174 of
+//                                 2026-12-19, replaces the constant-DF carry of the scalar of ruling 138)
+//                                 ESR(f_s) = R_series + DF / (2 pi f_s C), R_series = esr - DF / (2 pi f_e C)
+//                                 (ESR_SERIES_PLUS_DF); R_series < 0 (the stated esr is below the DF's share at f_e)
+//                                 -> EsrBelowDissipationFactorShare, never clamped;
+//                               ceramics whose DF is stated above 1 MHz with esr at f_e up to 1 MHz: the scalar esr
+//                                 (SCALAR_ESR at f_e);
 //                               every other technology: ESR = DF / (2 pi f_DF C) (ESR_FROM_DF: the value holds at f_DF,
 //                                 not at the switching frequency; the result says so);
 //                             electrical.esr (SCALAR_ESR, at its esrFrequency when stated);
@@ -53,7 +58,9 @@ enum class CasErrorReason {
     EsrFrequencyOutsideCurve,  // the switching frequency is outside electrical.esrPoints (no extrapolation) and
                                // the record states no usable impedance and not both the dissipation factor and its
                                // frequency
-    InvalidRequest       // the lowering request is malformed (fields() names the request field)
+    InvalidRequest,      // the lowering request is malformed (fields() names the request field)
+    EsrBelowDissipationFactorShare  // ceramic with esr at f_e and DF: esr < DF / (2 pi f_e C), so the two-term law's
+                                    // series resistance would be negative (ruling 174); fields() names esr and DF
 };
 
 // Where a DATASHEET lowering took the ESR from (decision (c) 2026-12-08). Callers read this, never a message.
@@ -65,7 +72,8 @@ enum class EsrSource {
                           // maximum, so this ESR is an upper-side estimate
     SCALAR_ESR,           // electrical.esr
     CONSTANT_DF,          // ceramics: DF / (2 pi f_s C), the stated DF carried to the switching frequency f_s
-    CONSTANT_DF_FROM_ESR, // ceramics: esr f_e / f_s, the stated scalar esr carried to f_s at constant DF
+    ESR_SERIES_PLUS_DF,   // ceramics with esr at f_e and DF at f_DF (both <= 1 MHz), no esrPoints: two-term law
+                          // R_series + DF / (2 pi f_s C), R_series = esr - DF / (2 pi f_e C) (ruling 174)
     ESR_FROM_IMPEDANCE    // wet aluminium: |Z| of electrical.impedancePoints, at most 6 % above the ESR below
                           // self-resonance
 };
@@ -89,9 +97,10 @@ struct CasLowering {
     std::optional<double> esrFrequency;   // [Hz] the frequency the ESR holds at, when known (the switching
                                           // frequency for ESR_POINTS, f_DF for ESR_FROM_DF, esrFrequency for
                                           // SCALAR_ESR when stated, the switching frequency for CONSTANT_DF and
-                                          // CONSTANT_DF_FROM_ESR, the frequency |Z| was read at for ESR_FROM_IMPEDANCE)
+                                          // ESR_SERIES_PLUS_DF, the frequency |Z| was read at for ESR_FROM_IMPEDANCE)
     std::optional<double> esrDatumFrequency;  // [Hz] the frequency of the stated value the ESR was computed from: f_DF,
-                                          // esrFrequency or the |Z| point; empty for ESR_POINTS and STORED_MODEL_PARAMS
+                                          // esrFrequency or the |Z| point (esrFrequency f_e for ESR_SERIES_PLUS_DF: the
+                                          // DF term does not depend on f_DF); empty for ESR_POINTS and STORED_MODEL_PARAMS
 };
 
 class CasConversionError : public std::runtime_error {
