@@ -1,6 +1,7 @@
 #include "CasConverter.hpp"
 #include "CAS.hpp"        // quicktype-generated typed structs (build/CAS.hpp)
 #include "Dimension.hpp"  // PEAS::resolve_dimensional_values
+#include "DimensionJson.hpp"  // PEAS::resolve_dimensional_values(json): electrical.dissipationFactor
 
 #include <stdexcept>
 #include <cmath>
@@ -102,11 +103,23 @@ std::optional<double> ohm_at(const OhmCurve& curve, double f) {
     return std::exp(std::log(y[u - 1]) + w * (std::log(y[u]) - std::log(y[u - 1])));
 }
 
-// ESR = DF / (2 pi f_DF C) from the stated electrical.dissipationFactor, at its own test frequency f_DF.
-ResolvedEsr esr_from_dissipation_factor(const json& el, double c) {
-    if (!el.at("dissipationFactor").is_number())
-        fail(CasErrorReason::InvalidValue, {ELECTRICAL + "dissipationFactor"}, "electrical.dissipationFactor is not a number");
-    const double df = positive(el.at("dissipationFactor").get<double>(), ELECTRICAL + "dissipationFactor",
+// electrical.dissipationFactor, a dimensionWithTolerance (ruling 193 of 2026-12-20), at its frequency f_DF.
+// `value` is the DF as resolve_dimensional_values reads it (nominal -> (min + max) / 2 -> max -> min);
+// `maximumOnly`: only a maximum is stated, the limit a maker prints ("tan delta <= 0.1", a class-1 "Q >= 1000"), an upper
+// bound and not a typical value (ruling 189).
+struct DissipationFactor {
+    double value;
+    bool maximumOnly;
+    double frequency;
+};
+
+DissipationFactor read_dissipation_factor(const json& el) {
+    const json& d = el.at("dissipationFactor");
+    const auto has = [&](const char* k) { return d.is_object() && d.contains(k) && d.at(k).is_number(); };
+    if (!has("nominal") && !has("minimum") && !has("maximum"))
+        fail(CasErrorReason::InvalidValue, {ELECTRICAL + "dissipationFactor"},
+             "electrical.dissipationFactor states no nominal, minimum or maximum");
+    const double df = positive(PEAS::resolve_dimensional_values(d), ELECTRICAL + "dissipationFactor",
                                "electrical.dissipationFactor");
     if (!stated(el, "dissipationFactorFrequency") || !el.at("dissipationFactorFrequency").is_number())
         fail(CasErrorReason::MissingField, {ELECTRICAL + "dissipationFactorFrequency"},
@@ -114,7 +127,15 @@ ResolvedEsr esr_from_dissipation_factor(const json& el, double c) {
              "(electrical.dissipationFactorFrequency); ESR = DF / (2 pi f C) needs it");
     const double fdf = positive(el.at("dissipationFactorFrequency").get<double>(),
                                 ELECTRICAL + "dissipationFactorFrequency", "electrical.dissipationFactorFrequency");
-    return {df / (2.0 * PI * fdf * c), EsrSource::ESR_FROM_DF, fdf, fdf};
+    return {df, has("maximum") && !has("nominal") && !has("minimum"), fdf};
+}
+
+// ESR = DF / (2 pi f_DF C) from the stated electrical.dissipationFactor, at its own test frequency f_DF.
+ResolvedEsr esr_from_dissipation_factor(const DissipationFactor& df, double c) {
+    return {df.value / (2.0 * PI * df.frequency * c), EsrSource::ESR_FROM_DF, df.frequency, df.frequency};
+}
+ResolvedEsr esr_from_dissipation_factor(const json& el, double c) {
+    return esr_from_dissipation_factor(read_dissipation_factor(el), c);
 }
 
 bool is_ceramic(Technology t) {
@@ -146,11 +167,16 @@ bool is_ceramic(Technology t) {
 // 1 MHz as the stated esr and the record's own DF, ratio law / curve at 300 kHz, median (10 % .. 90 %): class 2
 // 1.16 (1.05 .. 1.51) against 1.96 carried at constant DF, class 3 1.03 (0.86 .. 1.38) against 2.21; class 1 0.62
 // (0.45 .. 1.29) against 1.04 (its loss below 1 MHz follows 1/f more closely than its stated DF limit says).
-// R_series < 0 (the stated esr is below the DF's share at f_e; DF limits are maxima): refused, never clamped.
+// R_series < 0 (the stated esr is below the DF's share at f_e): refused, never clamped.
+// A DF stated only as a maximum (ruling 193 of 2026-12-20; a printed maximum is an upper bound, not a typical value,
+// ruling 189) gives no dielectric share to subtract: the stated esr alone is the series resistance, at any f_s
+// (SCALAR_ESR_UNDER_DF_LIMIT), checked against the limit only: the esr, which the law then holds flat, must not exceed
+// the limit's term at the DF's own frequency, DF_max / (2 pi f_DF C); above it -> EsrAboveDissipationFactorLimit.
 // DF stated above 1 MHz (not the dielectric's) with esr at f_e up to 1 MHz: the scalar as stated (SCALAR_ESR), as for a
 // ceramic that states esr and no DF. esr above 1 MHz: not used, the DF alone (CONSTANT_DF).
 std::optional<ResolvedEsr> ceramic_esr_at(const json& el, double fs, double c, bool scalarMayStandIn) {
-    const ResolvedEsr df = esr_from_dissipation_factor(el, c);
+    const DissipationFactor dfStated = read_dissipation_factor(el);
+    const ResolvedEsr df = esr_from_dissipation_factor(dfStated, c);
     const double fdf = *df.datum;
     const bool dfUsable = fdf <= CERAMIC_DIELECTRIC_LOSS_MAX_FREQUENCY;
     if (scalarMayStandIn && stated(el, "esr") && stated(el, "esrFrequency")) {
@@ -159,6 +185,16 @@ std::optional<ResolvedEsr> ceramic_esr_at(const json& el, double fs, double c, b
         if (fe <= CERAMIC_DIELECTRIC_LOSS_MAX_FREQUENCY) {
             const double esr = positive(el.at("esr").get<double>(), ELECTRICAL + "esr", "electrical.esr");
             if (!dfUsable) return ResolvedEsr{esr, EsrSource::SCALAR_ESR, fe, fe};
+            if (dfStated.maximumOnly) {
+                const double limitTerm = df.esr;   // DF_max / (2 pi f_DF C)
+                if (esr > limitTerm)
+                    fail(CasErrorReason::EsrAboveDissipationFactorLimit,
+                         {ELECTRICAL + "esr", ELECTRICAL + "dissipationFactor"},
+                         "electrical.esr " + std::to_string(esr) + " Ohm is above the dissipation factor's limit at its "
+                         "frequency " + std::to_string(fdf) + " Hz, DF_max / (2 pi f C) = " + std::to_string(limitTerm) +
+                         " Ohm; with the series resistance taken as the stated esr the part would break its own limit");
+                return ResolvedEsr{esr, EsrSource::SCALAR_ESR_UNDER_DF_LIMIT, fs, fe};
+            }
             const double dfShare = df.esr * fdf / fe;   // DF / (2 pi f_e C)
             const double series = esr - dfShare;
             if (series < 0.0)

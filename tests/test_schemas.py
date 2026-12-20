@@ -23,7 +23,8 @@ CAS_SCHEMAS = sorted(REPO.glob("schemas/**/*.json"))
 def build_registry():
     resources = []
     for repo in SIBLINGS:
-        sdir = WORKSPACE / repo / "schemas"
+        # the repo under test reads its OWN schemas (a worktree is not WORKSPACE/CAS)
+        sdir = (REPO if repo == "CAS" else WORKSPACE / repo) / "schemas"
         if not sdir.is_dir():
             continue
         for path in sdir.rglob("*.json"):
@@ -292,4 +293,24 @@ def test_part_built_in_fuse_non_boolean_rejected(cas_validator, mlcc_doc, bad):
 def test_part_built_in_fuse_rejected_on_non_tantalum(cas_validator, mlcc_doc, technology):
     _part(mlcc_doc)["technology"] = technology
     _part(mlcc_doc)["builtInFuse"] = True
+    assert_invalid(cas_validator, mlcc_doc)
+
+
+# --- electrical.dissipationFactor is a dimensionWithTolerance (Alf ruling 193, 2026-12-20) ----------------------
+# A typical value is {nominal}; a limit the maker's sheet prints is {maximum} alone; null stays allowed.
+
+def _electrical(doc):
+    return doc["capacitor"]["manufacturerInfo"]["datasheetInfo"]["electrical"]
+
+
+@pytest.mark.parametrize("value", [{"nominal": 0.025}, {"maximum": 0.001}, {"minimum": 0.01, "maximum": 0.03},
+                                   {"nominal": 0.02, "maximum": 0.025}, None])
+def test_dissipation_factor_dimension_accepted(cas_validator, mlcc_doc, value):
+    _electrical(mlcc_doc)["dissipationFactor"] = value
+    assert_valid(cas_validator, mlcc_doc)
+
+
+@pytest.mark.parametrize("bad", [0.025, "0.025", {}, {"typical": 0.025}, {"maximum": "0.1"}])
+def test_dissipation_factor_bare_number_and_other_shapes_rejected(cas_validator, mlcc_doc, bad):
+    _electrical(mlcc_doc)["dissipationFactor"] = bad
     assert_invalid(cas_validator, mlcc_doc)

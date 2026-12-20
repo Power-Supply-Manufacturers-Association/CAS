@@ -58,7 +58,7 @@
                     "capacitanceDriftLongTermPercent": 0,
                     "capacitanceMinimumLongTerm": 9e-07,
                     "ratedVoltage": 100,
-                    "dissipationFactor": 0.025,
+                    "dissipationFactor": {"nominal": 0.025},
                     "dissipationFactorFrequency": 1000,
                     "leakageCurrent": 1e-07,
                     "insulationResistance": 10000000000.0,

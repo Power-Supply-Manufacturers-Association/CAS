@@ -71,7 +71,7 @@
           "ratedVoltage": 75.0,
           "polarized": true,
           "leakageCurrent": 3e-07,
-          "dissipationFactor": 0.02,
+          "dissipationFactor": {"maximum": 0.02},
           "dissipationFactorFrequency": 120.0
         },
         "mechanical": {

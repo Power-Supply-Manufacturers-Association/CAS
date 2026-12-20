@@ -760,10 +760,14 @@
                     ]
                 },
                 "dissipationFactor": {
-                    "description": "Dissipation factor (tan delta) as fraction (e.g. 0.025 = 2.5%)",
-                    "type": [
-                        "number",
-                        "null"
+                    "description": "Dissipation factor (tan delta) as fraction (e.g. 0.025 = 2.5%), at dissipationFactorFrequency. A dimensionWithTolerance: a typical (or the only stated, unqualified) value goes in `nominal`; a LIMIT the maker's sheet prints (\"tan delta <= 0.1\", \"DF 2.5 % max\", a class-1 \"Q >= 1000\" read as DF <= 0.001) goes in `maximum` alone. A printed maximum is an upper bound, not a typical value: consumers resolve it with resolve_dimensional_values and must not treat a maximum-only value as the part's typical loss.",
+                    "oneOf": [
+                        {
+                            "$ref": "https://psma.com/peas/utils.json#/$defs/dimensionWithTolerance"
+                        },
+                        {
+                            "type": "null"
+                        }
                     ]
                 },
                 "dissipationFactorFrequency": {

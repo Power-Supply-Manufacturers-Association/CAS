@@ -26,7 +26,12 @@
 //                                 2026-12-19, replaces the constant-DF carry of the scalar of ruling 138)
 //                                 ESR(f_s) = R_series + DF / (2 pi f_s C), R_series = esr - DF / (2 pi f_e C)
 //                                 (ESR_SERIES_PLUS_DF); R_series < 0 (the stated esr is below the DF's share at f_e)
-//                                 -> EsrBelowDissipationFactorShare, never clamped;
+//                                 -> EsrBelowDissipationFactorShare, never clamped. electrical.dissipationFactor is
+//                                 a dimensionWithTolerance read with resolve_dimensional_values (ruling 193 of
+//                                 2026-12-20); a DF stated only as a maximum (a printed limit, not typical) leaves the
+//                                 esr alone as the series resistance (SCALAR_ESR_UNDER_DF_LIMIT), refused with
+//                                 EsrAboveDissipationFactorLimit when esr > DF_max / (2 pi f_DF C); everywhere else a
+//                                 maximum-only DF is used as resolved, an upper-side value;
 //                               ceramics whose DF is stated above 1 MHz with esr at f_e up to 1 MHz: the scalar esr
 //                                 (SCALAR_ESR at f_e);
 //                               every other technology: ESR = DF / (2 pi f_DF C) (ESR_FROM_DF: the value holds at f_DF,
@@ -59,8 +64,11 @@ enum class CasErrorReason {
                                // the record states no usable impedance and not both the dissipation factor and its
                                // frequency
     InvalidRequest,      // the lowering request is malformed (fields() names the request field)
-    EsrBelowDissipationFactorShare  // ceramic with esr at f_e and DF: esr < DF / (2 pi f_e C), so the two-term law's
-                                    // series resistance would be negative (ruling 174); fields() names esr and DF
+    EsrBelowDissipationFactorShare,  // ceramic with esr at f_e and DF: esr < DF / (2 pi f_e C), so the two-term law's
+                                     // series resistance would be negative (ruling 174); fields() names esr and DF
+    EsrAboveDissipationFactorLimit   // ceramic with esr at f_e and a DF stated only as a maximum (ruling 193): esr >
+                                     // DF_max / (2 pi f_DF C), the part's esr breaks its own DF limit; fields() names esr
+                                     // and DF
 };
 
 // Where a DATASHEET lowering took the ESR from (decision (c) 2026-12-08). Callers read this, never a message.
@@ -74,6 +82,9 @@ enum class EsrSource {
     CONSTANT_DF,          // ceramics: DF / (2 pi f_s C), the stated DF carried to the switching frequency f_s
     ESR_SERIES_PLUS_DF,   // ceramics with esr at f_e and DF at f_DF (both <= 1 MHz), no esrPoints: two-term law
                           // R_series + DF / (2 pi f_s C), R_series = esr - DF / (2 pi f_e C) (ruling 174)
+    SCALAR_ESR_UNDER_DF_LIMIT,  // ceramics with esr at f_e (<= 1 MHz) and a DF stated only as a maximum at f_DF
+                          // (<= 1 MHz), no esrPoints (ruling 193): the stated esr alone, held at any f_s, after the check
+                          // esr <= DF_max / (2 pi f_DF C)
     ESR_FROM_IMPEDANCE    // wet aluminium: |Z| of electrical.impedancePoints, at most 6 % above the ESR below
                           // self-resonance
 };

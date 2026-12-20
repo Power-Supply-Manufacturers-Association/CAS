@@ -350,7 +350,7 @@ Both examples below are trimmed versions of the full documents in `examples/`, w
         "electrical": {
           "capacitance": {"nominal": 1e-06, "minimum": 9e-07, "maximum": 1.1e-06},
           "ratedVoltage": 100,
-          "dissipationFactor": 0.025,
+          "dissipationFactor": {"nominal": 0.025},
           "dissipationFactorFrequency": 1000,
           "esr": 0.05,
           "esrFrequency": 1000000,
@@ -400,7 +400,7 @@ Both examples below are trimmed versions of the full documents in `examples/`, w
 }
 ```
 
-Note the `dissipationFactor` of `0.025`: a **fraction** (2.5%), not a percentage. Commercial data (packaging, MOQ, cost) sits in `distributorsInfo`, not inside `datasheetInfo`.
+Note the `dissipationFactor` of `{nominal: 0.025}`: a **fraction** (2.5%), not a percentage, held as a `dimensionWithTolerance`. A limit the maker prints ("DF ≤ 2 %") is stored as `{maximum: 0.02}` alone (see `examples/04_tantalum_mil_m39003.json`): an upper bound, not a typical value. Commercial data (packaging, MOQ, cost) sits in `distributorsInfo`, not inside `datasheetInfo`.
 
 ### Aluminum Electrolytic -- `examples/02_alu_electrolytic_upw.json`
 
@@ -443,7 +443,7 @@ Note the `dissipationFactor` of `0.025`: a **fraction** (2.5%), not a percentage
           "capacitance": {"nominal": 0.001, "minimum": 0.0008, "maximum": 0.0012},
           "capacitanceDriftLongTermPercent": 20,
           "ratedVoltage": 50,
-          "dissipationFactor": 0.1,
+          "dissipationFactor": {"nominal": 0.1},
           "dissipationFactorFrequency": 120,
           "leakageCurrent": 0.0015,
           "esr": 0.034,
