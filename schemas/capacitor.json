@@ -207,6 +207,14 @@
                             "description": "Finish of the solderable terminations as the datasheet states it. Absent = not stated.",
                             "$ref": "https://psma.com/peas/utils.json#/$defs/terminalFinish"
                         },
+                        "termination": {
+                            "description": "Construction of the terminations as the datasheet states it. `flexible` = a flexible / soft termination (a conductive polymer layer under the plating that absorbs board flex, e.g. KEMET FlexiCap, Taiyo Yuden Soft Termination); `standard` = the datasheet positively states a conventional rigid termination. Absent = not stated: never read as `standard`, and never inferred from a part-number substring.",
+                            "type": "string",
+                            "enum": [
+                                "standard",
+                                "flexible"
+                            ]
+                        },
                         "qualifiedReliability": {
                             "description": "Failure-rate level this part is qualified to, for MIL-PRF-39003 / 39006 / 39014 and QPL parts. Part IDENTITY, beside `safetyClass` and `dielectricCode` rather than under `electrical`: the specification prints ONE ratings row covering every level, so the members of a rating differ ONLY by this and by their dash number. Without it, 4,878 of 6,373 MIL rows in the catalogue are byte-identical apart from a part number.",
                             "$ref": "https://psma.com/peas/utils.json#/$defs/qualifiedReliability"
